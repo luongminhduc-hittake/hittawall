@@ -7,18 +7,18 @@ use crate::cs2::key_codes::KeyCode;
 #[derive(Debug, Clone, PartialEq, EnumIter, Serialize, Deserialize, Display)]
 pub enum DrawMode {
     None,
+    #[serde(alias = "PlayerColor")]
     Health,
     Color,
-    PlayerColor,
 }
 
 #[derive(Debug, Clone, PartialEq, EnumIter, Serialize, Deserialize, Display)]
 pub enum SnaplineMode {
     None,
+    #[serde(alias = "PlayerColor")]
     Health,
     Distance,
     Color,
-    PlayerColor,
 }
 
 #[derive(Debug, Clone, PartialEq, EnumIter, Serialize, Deserialize, Display)]
@@ -39,12 +39,6 @@ pub enum BoxMode {
     Full,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, EnumIter, Serialize, Deserialize, Display)]
-pub enum ModelRenderMode {
-    Filled,
-    Wireframe,
-}
-
 #[derive(Debug, Clone, PartialEq, EnumIter, Serialize, Deserialize, Display)]
 pub enum VisibilityMode {
     All,
@@ -56,7 +50,6 @@ pub enum VisibilityMode {
 #[serde(default)]
 pub struct PlayerConfig {
     pub enabled: bool,
-    pub chicken: bool,
     pub esp_hotkey: KeyCode,
     pub show_friendlies: bool,
     pub draw_box: DrawMode,
@@ -70,26 +63,17 @@ pub struct PlayerConfig {
     pub snapline_radius_gap: f32,
     pub draw_skeleton: DrawMode,
     pub skeleton_color: Color32,
-    pub draw_model: DrawMode,
-    pub model_mode: ModelRenderMode,
-    pub model_visible_color: Color32,
-    pub model_invisible_color: Color32,
     pub head_circle: bool,
     pub health_bar: bool,
     pub armor_bar: bool,
-    pub player_name: bool,
-    pub weapon_icon: bool,
-    pub tool_tags: bool,
-    pub armor_tags: bool,
     pub visibility: VisibilityMode,
-    pub sound: SoundConfig,
+    pub max_distance: f32,
 }
 
 impl Default for PlayerConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            chicken: true,
             esp_hotkey: KeyCode::X,
             show_friendlies: false,
             draw_box: DrawMode::Color,
@@ -103,45 +87,40 @@ impl Default for PlayerConfig {
             snapline_radius_gap: 20.0,
             draw_skeleton: DrawMode::Health,
             skeleton_color: Color32::WHITE,
-            draw_model: DrawMode::Health,
-            model_mode: ModelRenderMode::Filled,
-            model_visible_color: Color32::from_rgba_unmultiplied(0, 255, 255, 127),
-            model_invisible_color: Color32::from_rgba_unmultiplied(255, 0, 0, 127),
             head_circle: true,
             health_bar: true,
             armor_bar: true,
-            player_name: true,
-            weapon_icon: true,
-            tool_tags: true,
-            armor_tags: true,
             visibility: VisibilityMode::All,
-            sound: SoundConfig::default(),
+            max_distance: 0.0,
         }
     }
 }
 
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct SoundConfig {
-    pub enabled: bool,
-    pub footstep_diameter: f32,
-    pub gunshot_diameter: f32,
-    pub weapon_diameter: f32,
-    pub fadeout_start: f32,
-    pub fadeout_duration: f32,
-    pub show_visible: bool,
-}
+#[cfg(test)]
+mod tests {
+    use super::{DrawMode, SnaplineMode};
+    use crate::config::Config;
 
-impl Default for SoundConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            footstep_diameter: crate::constants::cs2::SOUND_ESP_FOOTSTEP_DIAMETER_DEFAULT,
-            gunshot_diameter: crate::constants::cs2::SOUND_ESP_GUNSHOT_DIAMETER_DEFAULT,
-            weapon_diameter: crate::constants::cs2::SOUND_ESP_WEAPON_DIAMETER_DEFAULT,
-            fadeout_start: 1.0,
-            fadeout_duration: 1.0,
-            show_visible: true,
-        }
+    #[test]
+    fn legacy_player_color_variant_still_parses() {
+        let legacy = r#"
+[player]
+draw_box = "PlayerColor"
+snaplines = "PlayerColor"
+"#;
+
+        let config: Config =
+            toml::from_str(legacy).expect("config cu voi variant PlayerColor phai nap duoc");
+
+        assert_eq!(config.player.draw_box, DrawMode::Health);
+        assert_eq!(config.player.snaplines, SnaplineMode::Health);
+    }
+
+    #[test]
+    fn legacy_removed_chicken_field_is_ignored() {
+        let legacy = "\n[player]\nchicken = true\n";
+        let config: Config = toml::from_str(legacy).expect("field da xoa phai duoc bo qua");
+
+        assert_eq!(config.player.draw_box, DrawMode::Color);
     }
 }

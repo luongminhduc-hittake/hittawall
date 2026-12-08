@@ -1,12 +1,12 @@
 use std::{collections::HashMap, ops::Deref};
 
-use glam::{Vec2, Vec3, vec2};
-use shared::{BoneTransform, Bones, SoundType, Weapon, WeaponClass};
+use glam::{Vec2, Vec3};
+use shared::{BoneTransform, Bones};
 use strum::IntoEnumIterator;
 
 use crate::{
     constants::cs2::MESH_SKELETON_BONE_COUNT,
-    cs2::{CS2, entity::{base_entity::BaseEntity, weapon::weapon_from_handle}},
+    cs2::{CS2, entity::base_entity::BaseEntity},
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -120,11 +120,6 @@ impl Player {
         cs2.process.read(services + cs2.offsets.controller.money)
     }
 
-    pub fn name(&self, cs2: &CS2) -> String {
-        cs2.process
-            .read_string(self.controller + cs2.offsets.controller.name)
-    }
-
     /// returns a pawn-only player
     pub fn spectator_target(&self, cs2: &CS2) -> Option<Self> {
         let observer_services: usize = cs2
@@ -151,86 +146,6 @@ impl Player {
             != 0
     }
 
-    fn weapon_handle(&self, cs2: &CS2) -> Option<i32> {
-        let weapon_services: usize = cs2
-            .process
-            .read(*self.pawn + cs2.offsets.pawn.weapon_services);
-        if weapon_services == 0 {
-            return None;
-        }
-
-        Some(
-            cs2.process
-                .read(weapon_services + cs2.offsets.weapon_services.active_weapon),
-        )
-    }
-
-    fn weapon_address(&self, cs2: &CS2) -> Option<usize> {
-        let handle = self.weapon_handle(cs2)?;
-        if handle == 0 {
-            return None;
-        }
-
-        let index = handle as usize & 0xFFF;
-        Player::get_client_entity(cs2, index)
-    }
-
-    pub fn weapon(&self, cs2: &CS2) -> Weapon {
-        let Some(weapon_handle) = self.weapon_handle(cs2) else {
-            return Weapon::None;
-        };
-
-        weapon_from_handle(weapon_handle, cs2).unwrap_or_default()
-    }
-
-    pub fn all_weapons(&self, cs2: &CS2) -> Vec<Weapon> {
-        let mut weapons = vec![];
-        let weapon_services: usize = cs2
-            .process
-            .read(*self.pawn + cs2.offsets.pawn.weapon_services);
-        if weapon_services == 0 {
-            return weapons;
-        }
-
-        let length: i32 = cs2
-            .process
-            .read(weapon_services + cs2.offsets.weapon_services.weapons);
-        if !(0..=10).contains(&length) {
-            return weapons;
-        }
-        let weapon_list: usize = cs2
-            .process
-            .read(weapon_services + cs2.offsets.weapon_services.weapons + 0x08);
-
-        for i in 0..length as usize {
-            let weapon_handle = cs2.process.read(weapon_list + 0x04 * i);
-
-            let Some(weapon) = weapon_from_handle(weapon_handle, cs2) else {
-                continue;
-            };
-
-            weapons.push(weapon);
-        }
-
-        weapons
-    }
-
-    pub fn clip_ammo(&self, cs2: &CS2) -> i32 {
-        let Some(weapon) = self.weapon_address(cs2) else {
-            return 0;
-        };
-
-        cs2.process.read(weapon + cs2.offsets.weapon.clip_primary)
-    }
-
-    pub fn reserve_ammo(&self, cs2: &CS2) -> i32 {
-        let Some(weapon) = self.weapon_address(cs2) else {
-            return 0;
-        };
-
-        cs2.process.read(weapon + cs2.offsets.weapon.reserve_ammo)
-    }
-
     fn is_dormant(&self, cs2: &CS2) -> bool {
         let gs_node = self.game_scene_node(cs2);
         cs2.process
@@ -243,18 +158,6 @@ impl Player {
         let eye_offset: Vec3 = cs2.process.read(*self.pawn + cs2.offsets.pawn.eye_offset);
 
         position + eye_offset
-    }
-
-    pub fn model_name(&self, cs2: &CS2) -> String {
-        let model_state = self.game_scene_node(cs2) + cs2.offsets.game_scene_node.model_state;
-        let name: usize = cs2
-            .process
-            .read(model_state + cs2.offsets.game_scene_node.model_name);
-        if name == 0 {
-            String::new()
-        } else {
-            cs2.process.read_string(name)
-        }
     }
 
     pub fn bone_position(&self, cs2: &CS2, bone_index: u64) -> Vec3 {
@@ -308,10 +211,6 @@ impl Player {
         (bones, skeleton)
     }
 
-    pub fn shots_fired(&self, cs2: &CS2) -> i32 {
-        cs2.process.read(*self.pawn + cs2.offsets.pawn.shots_fired)
-    }
-
     pub fn spotted_mask(&self, cs2: &CS2) -> i64 {
         cs2.process
             .read(*self.pawn + cs2.offsets.pawn.spotted_state + cs2.offsets.spotted_state.mask)
@@ -337,86 +236,13 @@ impl Player {
         true
     }
 
-    pub fn is_scoped(&self, cs2: &CS2) -> bool {
-        cs2.process
-            .read::<u8>(*self.pawn + cs2.offsets.pawn.is_scoped)
-            != 0
-    }
-
-    pub fn color(&self, cs2: &CS2) -> i32 {
-        cs2.process
-            .read(self.controller + cs2.offsets.controller.color)
-    }
-
-    pub fn rotation(&self, cs2: &CS2) -> f32 {
-        cs2.process
-            .read(*self.pawn + cs2.offsets.pawn.eye_angles + 0x04)
-    }
-
     pub fn view_angles(&self, cs2: &CS2) -> Vec2 {
         cs2.process.read(*self.pawn + cs2.offsets.pawn.view_angles)
-    }
-
-    pub fn has_defuser(&self, cs2: &CS2) -> bool {
-        let item_services: usize = cs2
-            .process
-            .read(*self.pawn + cs2.offsets.pawn.item_services);
-        if item_services == 0 {
-            return false;
-        }
-
-        cs2.process
-            .read::<u8>(item_services + cs2.offsets.item_services.has_defuser)
-            != 0
-    }
-
-    pub fn has_helmet(&self, cs2: &CS2) -> bool {
-        let item_services: usize = cs2
-            .process
-            .read(*self.pawn + cs2.offsets.pawn.item_services);
-        if item_services == 0 {
-            return false;
-        }
-
-        cs2.process
-            .read::<u8>(item_services + cs2.offsets.item_services.has_helmet)
-            != 0
-    }
-
-    pub fn has_bomb(&self, cs2: &CS2) -> bool {
-        let weapons = self.all_weapons(cs2);
-        weapons.contains(&Weapon::C4)
     }
 
     fn action_tracking_services(&self, cs2: &CS2) -> usize {
         cs2.process
             .read(self.controller + cs2.offsets.controller.action_tracking_services)
-    }
-
-    pub fn round_kills(&self, cs2: &CS2) -> Option<i32> {
-        let action_tracking_services = self.action_tracking_services(cs2);
-        if action_tracking_services == 0 {
-            return None;
-        }
-
-        Some(
-            cs2.process
-                .read(action_tracking_services + cs2.offsets.action_tracking.round_kills),
-        )
-    }
-
-    pub fn total_hits(&self, cs2: &CS2) -> Option<i32> {
-        let bullet_services: usize = cs2
-            .process
-            .read(*self.pawn + cs2.offsets.pawn.bullet_services);
-        if bullet_services == 0 {
-            return None;
-        }
-
-        Some(
-            cs2.process
-                .read(bullet_services + cs2.offsets.bullet_services.total_hits),
-        )
     }
 
     #[allow(dead_code)]
@@ -456,43 +282,6 @@ impl Player {
             .iter()
             .any(|bone| self.bone_visible(cs2, local_player, bone.u64()))
     }
-
-    fn is_in_air(&self, cs2: &CS2) -> bool {
-        let flags = cs2.process.read::<i32>(*self.pawn + cs2.offsets.pawn.flags);
-        // FL_ONGROUND = (1 << 0)
-        (flags & 1) == 0
-    }
-
-    pub fn is_making_sound(&self, cs2: &CS2) -> Option<SoundType> {
-        if self.shots_fired(cs2) > 0 {
-            return Some(SoundType::Gunshot);
-        }
-
-        let velocity = self.velocity(cs2);
-        let speed = vec2(velocity.x, velocity.y).length();
-        let current_weapon = self.weapon(cs2);
-
-        let is_jumping = velocity.z > 100.0 && self.is_in_air(cs2);
-        // knife walking speed is 250 units/s
-        let is_walking = speed > 100.0;
-        let is_standing = speed < 10.0;
-
-        // check for scoping (only for snipers)
-        let is_scoped = self.is_scoped(cs2);
-
-        if is_walking || is_standing {
-            return None;
-        }
-
-        if is_scoped && current_weapon.weapon_class() == WeaponClass::Sniper {
-            Some(SoundType::Weapon)
-        } else if speed > 150.0 || is_jumping || velocity.z < -200.0 {
-            Some(SoundType::Footstep)
-        } else {
-            None
-        }
-    }
-
 }
 
 impl Deref for Player {

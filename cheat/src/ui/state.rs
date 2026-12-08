@@ -1,13 +1,9 @@
-use std::{path::PathBuf, time::Instant};
+use std::path::PathBuf;
 
 use crate::{
     config::{CONFIG_PATH, application::ApplicationConfig, available_configs},
     error::AppError,
-    parser::bvh::Bvh,
-    ui::{
-        grenades::{Grenade, GrenadeList},
-        gui::Tab,
-    },
+    ui::gui::Tab,
 };
 
 pub struct GuiState {
@@ -25,7 +21,6 @@ impl GuiState {
 }
 
 pub struct Popups {
-    pub text: Option<String>,
     pub debug: bool,
     pub omarchy: bool,
     pub errors: Vec<AppError>,
@@ -47,18 +42,4 @@ impl ConfigFiles {
             new_name: String::new(),
         }
     }
-}
-
-pub struct GrenadeUi {
-    pub grenades: GrenadeList,
-    pub new_grenade: Grenade,
-    pub current: Option<(String, usize)>,
-}
-
-#[derive(Default)]
-pub struct BvhOverlay {
-    pub bvh: Option<Bvh>,
-    pub map: String,
-    pub build_date: String,
-    pub last_load: Option<Instant>,
 }

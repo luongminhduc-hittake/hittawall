@@ -1,56 +1,18 @@
-use shared::{GrenadeInfo, Weapon};
-
 use crate::{
     constants::cs2::class,
-    cs2::{
-        CS2,
-        entity::{
-            base_entity::BaseEntity, chicken::Chicken, inferno::Inferno, molotov::Molotov,
-            planted_c4::PlantedC4, player::Player, smoke::Smoke, weapon::weapon_from_entity,
-        },
-    },
+    cs2::{CS2, entity::player::Player},
 };
 
 pub mod base_entity;
-pub mod chicken;
-pub mod inferno;
-pub mod molotov;
-pub mod planted_c4;
 pub mod player;
-pub mod smoke;
-pub mod weapon;
-
-pub enum Entity {
-    Weapon { weapon: Weapon, entity: BaseEntity },
-    Inferno(Inferno),
-    Smoke(Smoke),
-    Molotov(Molotov),
-    Flashbang(BaseEntity),
-    HeGrenade(BaseEntity),
-    Decoy(BaseEntity),
-    Chicken(Chicken),
-}
-
-pub fn grenade_info(entity: BaseEntity, name: &'static str, cs2: &CS2) -> GrenadeInfo {
-    GrenadeInfo {
-        entity: *entity,
-        position: entity.position(cs2),
-        name: name.to_owned(),
-    }
-}
 
 impl CS2 {
     pub fn cache_entities(&mut self) {
         self.players.clear();
-        self.dead_players.clear();
-        self.entities.clear();
-        self.planted_c4 = None;
 
         let Some(local_player) = Player::local_player(self) else {
             return;
         };
-
-        self.weapon = local_player.weapon(self);
 
         const NUM_BUCKETS: usize = 64;
         let bucket_pointers = self
@@ -106,7 +68,6 @@ impl CS2 {
                     };
 
                     if !player.is_valid(self) {
-                        self.dead_players.push(player);
                         continue;
                     }
 
@@ -116,53 +77,8 @@ impl CS2 {
                         self.players.push(player);
                     }
                 }
-                class::PLANTED_C4 => {
-                    let planted_c4 = PlantedC4::new(entity);
-                    if planted_c4.is_relevant(self) {
-                        self.planted_c4 = Some(planted_c4)
-                    }
-                }
-                class::INFERNO => {
-                    self.entities.push(Entity::Inferno(Inferno::new(entity)));
-                }
-                class::SMOKE => {
-                    self.entities.push(Entity::Smoke(Smoke::new(entity)));
-                }
-                class::MOLOTOV => self.entities.push(Entity::Molotov(Molotov::new(entity))),
-                class::FLASHBANG => self
-                    .entities
-                    .push(Entity::Flashbang(BaseEntity::new(entity))),
-                class::HE_GRENADE => self
-                    .entities
-                    .push(Entity::HeGrenade(BaseEntity::new(entity))),
-                class::DECOY => self.entities.push(Entity::Decoy(BaseEntity::new(entity))),
-                class::CHICKEN => self.entities.push(Entity::Chicken(Chicken::new(entity))),
                 _ => {
-                    // check if weapon
-                    let entity_identity: usize = self.process.read(entity + 0x10);
-                    if entity_identity == 0 {
-                        continue;
-                    }
-
-                    let name_pointer = self.process.read(entity_identity + 0x20);
-                    if name_pointer == 0 {
-                        continue;
-                    }
-
-                    let name = self.process.read_string(name_pointer);
-
-                    if name.starts_with("weapon_") {
-                        if self.entity_has_owner(entity) {
-                            continue;
-                        }
-
-                        let weapon = weapon_from_entity(entity, self);
-
-                        self.entities.push(Entity::Weapon {
-                            weapon,
-                            entity: BaseEntity::new(entity),
-                        });
-                    }
+                    // only players are tracked
                 }
             }
         }

@@ -1,12 +1,12 @@
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::VecDeque,
     ops::{Deref, DerefMut},
     path::Path,
     sync::Arc,
     time::{Duration, Instant},
 };
 
-use shared::{Data, SoundType};
+use shared::Data;
 use utils::{Channel, Mutex};
 use winit::{
     application::ApplicationHandler,
@@ -24,11 +24,7 @@ use crate::{
     message::{GameMessage, GameStatus, UiMessage},
     os::is_omarchy,
     ui::{
-        grenades::{Grenade, read_grenades},
-        hitmarker::HitmarkerState,
-        overlay::model::ModelRenderer,
-        state::{BvhOverlay, ConfigFiles, GrenadeUi, GuiState, Popups},
-        trail::Trail,
+        state::{ConfigFiles, GuiState, Popups},
         window_context::WindowContext,
     },
 };
@@ -44,16 +40,9 @@ pub struct AppState {
     pub config_files: ConfigFiles,
     pub gui_state: GuiState,
     pub popups: Popups,
-    pub hitmarker: HitmarkerState,
-    pub grenade_ui: GrenadeUi,
-    pub bvh_overlay: BvhOverlay,
-
-    pub trails: HashMap<usize, Trail>,
-    pub player_sounds: HashMap<u64, (Instant, SoundType)>,
 
     pub overlay_enabled: bool,
     pub overlay_egui: Option<egui::Context>,
-    pub model_renderer: Option<Arc<ModelRenderer>>,
 }
 
 pub struct App {
@@ -77,10 +66,7 @@ impl DerefMut for App {
 }
 
 impl AppState {
-    pub fn new(
-        channel_game: Channel<GameMessage, UiMessage>,
-        data: Arc<Mutex<Data>>,
-    ) -> Self {
+    pub fn new(channel_game: Channel<GameMessage, UiMessage>, data: Arc<Mutex<Data>>) -> Self {
         let mut app_config = read_app_config();
         let config_name = Path::new(&app_config.config_name)
             .file_name()
@@ -96,13 +82,11 @@ impl AppState {
         let config = parse_config(&CONFIG_PATH.join(&config_name));
         let config_files = ConfigFiles::new(app_config, &config_name);
         write_config(&config, &config_files.current);
-        let grenades = read_grenades();
         write_app_config(&config_files.app_config);
 
         let overlay_enabled = config_files.app_config.overlay_enabled
             && !std::env::args().any(|arg| arg == "--no-overlay");
 
-        let hitmarker = HitmarkerState::new(&config.hud.hitmarker);
         Self {
             channel_game,
             data,
@@ -112,32 +96,18 @@ impl AppState {
             config_files,
             gui_state: GuiState::new(),
             popups: Popups {
-                text: None,
                 debug: cfg!(debug_assertions),
                 omarchy: is_omarchy(),
                 errors: Vec::new(),
             },
-            hitmarker,
-            grenade_ui: GrenadeUi {
-                grenades,
-                new_grenade: Grenade::new(),
-                current: None,
-            },
-            bvh_overlay: BvhOverlay::default(),
-            trails: HashMap::new(),
-            player_sounds: HashMap::new(),
             overlay_enabled,
             overlay_egui: None,
-            model_renderer: None,
         }
     }
 }
 
 impl App {
-    pub fn new(
-        channel_game: Channel<GameMessage, UiMessage>,
-        data: Arc<Mutex<Data>>,
-    ) -> Self {
+    pub fn new(channel_game: Channel<GameMessage, UiMessage>, data: Arc<Mutex<Data>>) -> Self {
         let state = AppState::new(channel_game, data);
         let ret = Self {
             gui: None,
@@ -146,7 +116,6 @@ impl App {
             state,
         };
         ret.send_config_game();
-        ret.send_grenades_game();
         ret
     }
 
@@ -182,19 +151,6 @@ impl App {
     fn destroy_overlay(&mut self) {
         if self.overlay.is_none() {
             return;
-        }
-
-        if let Some(renderer) = self.state.model_renderer.take() {
-            if self
-                .overlay
-                .as_ref()
-                .is_some_and(|overlay| overlay.make_current().is_ok())
-            {
-                renderer.destroy();
-            } else {
-                self.state.model_renderer = Some(renderer);
-                return;
-            }
         }
 
         self.state.overlay_egui = None;
@@ -241,8 +197,7 @@ impl App {
             Self::update_overlay_window(overlay, &data);
         }
         overlay.make_current().unwrap();
-        let glow = overlay.glow();
-        overlay.run(|ui| state.overlay(ui, &glow));
+        overlay.run(|ui| state.overlay(ui));
         overlay.clear();
         overlay.paint();
         overlay.swap_buffers().unwrap();
@@ -372,17 +327,5 @@ impl ApplicationHandler for App {
         }
     }
 
-    fn exiting(&mut self, _event_loop: &winit::event_loop::ActiveEventLoop) {
-        let (Some(overlay), Some(renderer)) =
-            (self.overlay.as_ref(), self.state.model_renderer.as_ref())
-        else {
-            return;
-        };
-
-        if let Err(error) = overlay.make_current() {
-            utils::warn!("could not make overlay context current for model cleanup: {error}");
-            return;
-        }
-        renderer.destroy();
-    }
+    fn exiting(&mut self, _event_loop: &winit::event_loop::ActiveEventLoop) {}
 }

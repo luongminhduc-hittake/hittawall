@@ -7,23 +7,20 @@ use egui::Color32;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    config::{aim::AimConfig, hud::HudConfig, player::PlayerConfig},
+    config::{hud::HudConfig, player::PlayerConfig},
     font::Font,
     ui::color::Colors,
 };
 
-pub mod aim;
 pub mod application;
 pub mod files;
 pub mod hud;
 pub mod key;
 pub mod player;
-pub mod text;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
-    pub aim: AimConfig,
     pub player: PlayerConfig,
     pub hud: HudConfig,
     pub accent_color: Color32,
@@ -34,7 +31,6 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            aim: AimConfig::default(),
             player: PlayerConfig::default(),
             hud: HudConfig::default(),
             accent_color: Colors::BLUE,

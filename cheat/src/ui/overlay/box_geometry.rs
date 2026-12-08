@@ -1,10 +1,7 @@
-use std::collections::HashMap;
-
-use egui::{Painter, Pos2, Stroke, pos2};
+use egui::{Painter, Pos2, Stroke};
 use shared::{Data, PlayerData};
 
 use crate::{
-    config::text::TextPosition,
     math::{CYLINDER_SAMPLES, world_to_screen},
     ui::app::AppState,
 };
@@ -69,45 +66,6 @@ pub(super) struct BoxCorners {
 }
 
 impl BoxCorners {
-    pub fn from_points<K>(screen_bones: &HashMap<K, Pos2>) -> Option<Self> {
-        let screen_positions: Vec<&Pos2> = screen_bones.values().collect();
-
-        if screen_positions.len() < 2 {
-            return None;
-        }
-
-        let min_x = screen_positions
-            .iter()
-            .map(|p| p.x)
-            .reduce(f32::min)
-            .unwrap();
-        let max_x = screen_positions
-            .iter()
-            .map(|p| p.x)
-            .reduce(f32::max)
-            .unwrap();
-        let min_y = screen_positions
-            .iter()
-            .map(|p| p.y)
-            .reduce(f32::min)
-            .unwrap();
-        let max_y = screen_positions
-            .iter()
-            .map(|p| p.y)
-            .reduce(f32::max)
-            .unwrap();
-
-        let margin_x = (max_x - min_x) * 0.1;
-        let margin_y = (max_y - min_y) * 0.1;
-
-        Some(Self {
-            tl: pos2(min_x - margin_x, min_y - margin_y),
-            tr: pos2(max_x + margin_x, min_y - margin_y),
-            bl: pos2(min_x - margin_x, max_y + margin_y),
-            br: pos2(max_x + margin_x, max_y + margin_y),
-        })
-    }
-
     pub fn draw_projected_gap(&self, painter: &Painter, stroke: Stroke) {
         let Self { tl, tr, bl, br } = *self;
         let width = (tr - tl).length();
@@ -128,67 +86,5 @@ impl BoxCorners {
         mark(tr, tl, br);
         mark(bl, br, tl);
         mark(br, bl, tr);
-    }
-
-    pub fn draw_gap(&self, painter: &Painter, stroke: Stroke) {
-        let Self { tl, tr, bl, br } = *self;
-        let gap_size = (tr.x - tl.x) / 8.0; // eighth of width
-        let corner_length = (tr.x - tl.x) / 4.0 - 2.0; // quarter width minus small offset
-
-        painter.line(
-            vec![
-                pos2(tl.x + gap_size, tl.y),
-                tl,
-                pos2(tl.x, tl.y + corner_length),
-            ],
-            stroke,
-        );
-
-        painter.line(
-            vec![
-                pos2(tr.x - gap_size, tr.y),
-                tr,
-                pos2(tr.x, tr.y + corner_length),
-            ],
-            stroke,
-        );
-
-        painter.line(
-            vec![
-                pos2(bl.x + gap_size, bl.y),
-                bl,
-                pos2(bl.x, bl.y - corner_length),
-            ],
-            stroke,
-        );
-
-        painter.line(
-            vec![
-                pos2(br.x - gap_size, br.y),
-                br,
-                pos2(br.x, br.y - corner_length),
-            ],
-            stroke,
-        );
-    }
-
-    pub fn anchor(&self, position: TextPosition, pad: f32, offset: f32) -> Pos2 {
-        let Self { tl, tr, bl, br } = *self;
-        let top = pos2((tl.x + tr.x) / 2.0, tl.y);
-        let bottom = pos2((bl.x + br.x) / 2.0, bl.y);
-        let center = pos2((tl.x + br.x) / 2.0, (tl.y + bl.y) / 2.0);
-        let center_left = pos2(tl.x, (tl.y + bl.y) / 2.0);
-        let center_right = pos2(tr.x, (tr.y + br.y) / 2.0);
-        match position {
-            TextPosition::TopLeft => pos2(tl.x + pad, tl.y + offset),
-            TextPosition::TopCenter => pos2(top.x, tl.y + offset),
-            TextPosition::TopRight => pos2(tr.x + pad, tr.y + offset),
-            TextPosition::CenterLeft => pos2(center_left.x + pad, center_left.y + offset),
-            TextPosition::Center => pos2(center.x, center.y + offset),
-            TextPosition::CenterRight => pos2(center_right.x + pad, center_right.y + offset),
-            TextPosition::BottomLeft => pos2(bl.x + pad, bl.y + offset),
-            TextPosition::BottomCenter => pos2(bottom.x, bl.y + offset),
-            TextPosition::BottomRight => pos2(br.x + pad, bl.y + offset),
-        }
     }
 }

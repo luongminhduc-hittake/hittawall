@@ -2,7 +2,7 @@ use std::{fmt::Display, time::Duration};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{config::Config, ui::grenades::GrenadeList};
+use crate::config::Config;
 
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 pub enum GameStatus {
@@ -22,7 +22,6 @@ impl Display for GameStatus {
 #[derive(Clone)]
 pub enum GameMessage {
     Config(Box<Config>),
-    Grenades(Box<GrenadeList>),
 }
 
 #[derive(Clone)]

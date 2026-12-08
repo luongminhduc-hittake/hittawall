@@ -9,7 +9,6 @@ use winit::platform::x11::EventLoopBuilderExtX11;
 
 use crate::{config::BASE_PATH, parser::clear_cache, ui::app::App};
 
-mod audio;
 mod config;
 mod constants;
 mod cs2;

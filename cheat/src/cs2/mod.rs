@@ -1,26 +1,17 @@
 use std::time::{Duration, Instant};
 
 use glam::{IVec2, Mat4, Vec2};
-use shared::{Bones, Data, EntityInfo, PlayerData, Weapon, WeaponInfo};
+use shared::{Bones, Data, PlayerData};
 
 use crate::{
     config::{Config, key::KeyMode},
     constants::cs2,
     cs2::{
-        entity::{
-            Entity, grenade_info,
-            planted_c4::PlantedC4,
-            player::Player,
-            weapon::{weapon_clip_ammo, weapon_reserve_ammo},
-        },
-        features::esp_toggle::EspToggle,
-        input::Input,
-        key_codes::KeyCode,
+        entity::player::Player, features::esp_toggle::EspToggle, input::Input, key_codes::KeyCode,
         offsets::Offsets,
     },
     os::process::Process,
     parser::{bvh::Bvh, load_map, read_map, save_map},
-    ui::grenades::GrenadeList,
 };
 
 pub mod bvh;
@@ -42,22 +33,11 @@ pub struct CS2 {
     current_bvh: String,
     local_pawn_index: u64,
     players: Vec<Player>,
-    dead_players: Vec<Player>,
-    entities: Vec<Entity>,
     esp: EspToggle,
-    grenades: GrenadeList,
-    weapon: Weapon,
-    planted_c4: Option<PlantedC4>,
     last_cache: Instant,
-    previous_hits: Option<i32>,
-    previous_kills: Option<i32>,
 }
 
 impl CS2 {
-    pub fn set_grenades(&mut self, grenades: GrenadeList) {
-        self.grenades = grenades;
-    }
-
     pub fn memory_error(&self) -> Option<&str> {
         self.memory_error.as_deref()
     }
@@ -110,10 +90,7 @@ impl CS2 {
     pub fn data(&mut self, config: &Config, data: &mut Data) {
         data.players.clear();
         data.friendlies.clear();
-        data.spectators.clear();
-        data.entities.clear();
         data.map_build_date.clear();
-        data.bvh_available = false;
 
         let sdl_window: usize = self.process.read(self.offsets.direct.sdl_window);
         if sdl_window == 0 {
@@ -128,9 +105,6 @@ impl CS2 {
         }
 
         let Some(local_player) = Player::local_player(self) else {
-            self.previous_hits = None;
-            self.previous_kills = None;
-            data.weapon = Weapon::default();
             data.in_game = false;
             return;
         };
@@ -138,9 +112,6 @@ impl CS2 {
         if spectator_target.is_none()
             && (!local_player.team(self).is_playing() || local_player.health(self) <= 0)
         {
-            self.previous_hits = None;
-            self.previous_kills = None;
-            data.weapon = Weapon::default();
             data.in_game = false;
             data.esp_active = false;
             return;
@@ -148,24 +119,23 @@ impl CS2 {
         let observer = spectator_target.as_ref().unwrap_or(&local_player);
         let local_team = observer.team(self);
 
-        let current_hits = local_player.total_hits(self);
-        let current_kills = local_player.round_kills(self);
-        Self::update_counter(
-            &mut self.previous_hits,
-            current_hits,
-            &mut data.hit_sequence,
-        );
-        Self::update_counter(
-            &mut self.previous_kills,
-            current_kills,
-            &mut data.kill_sequence,
-        );
         let is_ffa = self.is_ffa();
         let active_pawn = observer.pawn;
+
+        let max_distance = config.player.max_distance;
+        let observer_position = observer.position(self);
 
         for player in &self.players {
             if spectator_target.is_some() && player.pawn == active_pawn {
                 continue;
+            }
+
+            // fail-closed: a NaN distance can never pass an enabled range filter
+            if max_distance > 0.0 {
+                let distance = observer_position.distance(player.position(self));
+                if distance.is_nan() || distance > max_distance {
+                    continue;
+                }
             }
 
             let (bones, skeleton) = player.skeleton_and_bones_with_visibility(self, observer);
@@ -178,19 +148,9 @@ impl CS2 {
                 armor: player.armor(self),
                 position: player.position(self),
                 head: player.bone_position(self, Bones::Head.u64()),
-                name: player.name(self),
-                model_name: player.model_name(self),
-                weapon: player.weapon(self),
-                ammo: (player.clip_ammo(self), player.reserve_ammo(self)),
                 bones,
                 skeleton,
-                has_defuser: player.has_defuser(self),
-                has_helmet: player.has_helmet(self),
-                has_bomb: player.has_bomb(self),
                 visible: player.visible(self, observer),
-                color: player.color(self),
-                rotation: player.rotation(self),
-                sound: player.is_making_sound(self),
                 collision_mins: player.collision_bounds(self).0,
                 collision_maxs: player.collision_bounds(self).1,
                 collision_transform: player.collision_transform(self),
@@ -200,14 +160,6 @@ impl CS2 {
                 data.friendlies.push(player_data);
             } else {
                 data.players.push(player_data);
-            }
-        }
-
-        for player in &self.dead_players {
-            if let Some(target) = player.spectator_target(self)
-                && target.pawn == active_pawn
-            {
-                data.spectators.push(player.name(self));
             }
         }
 
@@ -222,72 +174,22 @@ impl CS2 {
             armor: local_player.armor(self),
             position: observer.position(self),
             head: local_player.bone_position(self, Bones::Head.u64()),
-            name: local_player.name(self),
-            model_name: local_player.model_name(self),
-            weapon: local_player.weapon(self),
-            ammo: (
-                local_player.clip_ammo(self),
-                local_player.reserve_ammo(self),
-            ),
             bones: local_bones,
             skeleton: local_skeleton,
-            has_defuser: local_player.has_defuser(self),
-            has_helmet: local_player.has_helmet(self),
-            has_bomb: local_player.has_bomb(self),
             visible: true,
-            color: local_player.color(self),
-            rotation: local_player.rotation(self),
-            sound: None,
             collision_mins: local_player.collision_bounds(self).0,
             collision_maxs: local_player.collision_bounds(self).1,
             collision_transform: local_player.collision_transform(self),
         };
 
-        data.entities.clear();
-        for entity in &self.entities {
-            data.entities.push(match entity {
-                Entity::Weapon { weapon, entity } => EntityInfo::Weapon(WeaponInfo {
-                    weapon: weapon.clone(),
-                    position: Player::entity(**entity).position(self),
-                    ammo: (
-                        weapon_clip_ammo(**entity, self),
-                        weapon_reserve_ammo(**entity, self),
-                    ),
-                }),
-                Entity::Inferno(inferno) => EntityInfo::Inferno(inferno.info(self)),
-                Entity::Smoke(smoke) => EntityInfo::Smoke(smoke.info(self)),
-                Entity::Molotov(molotov) => EntityInfo::Molotov(molotov.info(self)),
-                Entity::Flashbang(entity) => {
-                    EntityInfo::Flashbang(grenade_info(*entity, "Flashbang", self))
-                }
-                Entity::HeGrenade(entity) => {
-                    EntityInfo::HeGrenade(grenade_info(*entity, "HE Grenade", self))
-                }
-                Entity::Decoy(entity) => EntityInfo::Decoy(grenade_info(*entity, "Decoy", self)),
-                Entity::Chicken(chicken) => EntityInfo::Chicken(chicken.info(self)),
-            });
-        }
-
-        data.weapon = local_player.weapon(self);
         data.in_game = true;
         data.is_ffa = is_ffa;
         data.map_name = self.current_map();
         data.map_build_date = self.process.read_string(self.offsets.direct.build_date);
-        data.bvh_available = self.bvh.is_some() && self.current_bvh == data.map_name;
         data.esp_active = self.esp_enabled(config);
 
         data.view_matrix = self.process.read::<Mat4>(self.offsets.direct.view_matrix);
         data.view_angles = local_player.view_angles(self);
-
-        if let Some(bomb) = &self.planted_c4 {
-            data.bomb.planted = bomb.is_planted(self);
-            data.bomb.timer = bomb.time_to_explosion(self);
-            data.bomb.position = bomb.position(self);
-            data.bomb.being_defused = bomb.is_being_defused(self);
-            data.bomb.defuse_remain_time = bomb.time_to_defuse(self);
-        } else {
-            data.bomb.planted = false;
-        }
     }
 
     pub fn new() -> Self {
@@ -301,50 +203,13 @@ impl CS2 {
             current_bvh: String::new(),
             local_pawn_index: 0,
             players: Vec::with_capacity(64),
-            dead_players: Vec::with_capacity(12),
-            entities: Vec::with_capacity(128),
             esp: EspToggle::default(),
-            grenades: GrenadeList::default(),
-            weapon: Weapon::default(),
-            planted_c4: None,
             last_cache: Instant::now(),
-            previous_hits: None,
-            previous_kills: None,
         }
-    }
-
-    fn update_counter(previous: &mut Option<i32>, current: Option<i32>, sequence: &mut u64) {
-        let Some(current) = current else {
-            *previous = None;
-            return;
-        };
-        if current < 0 {
-            *previous = None;
-            return;
-        }
-
-        if let Some(previous_value) = *previous
-            && current > previous_value
-        {
-            let increment = (i64::from(current) - i64::from(previous_value)) as u64;
-            *sequence = sequence.saturating_add(increment);
-        }
-        *previous = Some(current);
-    }
-
-    fn entity_has_owner(&self, entity: usize) -> bool {
-        self.process
-            .read::<i32>(entity + self.offsets.entity.owner_entity)
-            != -1
     }
 
     fn is_ffa(&self) -> bool {
         self.process.read::<u8>(self.offsets.convar.ffa + 0x58) == 1
-    }
-
-    fn current_time(&self) -> f32 {
-        let global_vars: usize = self.process.read(self.offsets.direct.global_vars);
-        self.process.read(global_vars + 0x30)
     }
 
     fn current_map(&self) -> String {

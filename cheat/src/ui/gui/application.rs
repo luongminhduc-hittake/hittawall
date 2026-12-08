@@ -2,10 +2,7 @@ use egui::Ui;
 
 use crate::{
     config::application::write_app_config,
-    ui::{
-        app::AppState,
-        gui::helpers::checkbox,
-    },
+    ui::{app::AppState, gui::helpers::checkbox},
 };
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");

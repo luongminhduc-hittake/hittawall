@@ -9,16 +9,14 @@ use crate::{
     ui::{
         app::{App, AppState},
         color::Colors,
-        gui::helpers::{open_url, text_settings_popup},
+        gui::helpers::open_url,
         window_context::WindowContext,
     },
 };
 
 mod application;
 mod config;
-mod grenade;
 mod helpers;
-mod hitmarker;
 mod hud;
 mod player;
 
@@ -26,8 +24,6 @@ mod player;
 pub enum Tab {
     Player,
     Hud,
-    Hitmarker,
-    Grenades,
     Config,
     Application,
 }
@@ -36,12 +32,6 @@ impl AppState {
     pub fn send_config_game(&self) {
         self.send_message_game(GameMessage::Config(Box::new(self.config.clone())));
         self.save();
-    }
-
-    pub fn send_grenades_game(&self) {
-        self.send_message_game(GameMessage::Grenades(Box::new(
-            self.grenade_ui.grenades.clone(),
-        )));
     }
 
     pub fn send_message_game(&self, message: GameMessage) {
@@ -61,8 +51,6 @@ impl AppState {
             .show(ui, |ui| {
                 ui.selectable_value(&mut self.gui_state.current_tab, Tab::Player, "Player");
                 ui.selectable_value(&mut self.gui_state.current_tab, Tab::Hud, "Hud");
-                ui.selectable_value(&mut self.gui_state.current_tab, Tab::Hitmarker, "Hitmarker");
-                ui.selectable_value(&mut self.gui_state.current_tab, Tab::Grenades, "Grenades");
 
                 ui.selectable_value(&mut self.gui_state.current_tab, Tab::Config, "Config");
                 ui.selectable_value(
@@ -95,14 +83,10 @@ impl AppState {
         egui::CentralPanel::default().show(ui, |ui| match self.gui_state.current_tab {
             Tab::Player => self.player_settings(ui),
             Tab::Hud => self.hud_settings(ui),
-            Tab::Hitmarker => self.hitmarker_settings(ui),
-            Tab::Grenades => self.grenade_settings(ui),
 
             Tab::Config => self.config_settings(ui),
             Tab::Application => self.application_settings(ui),
         });
-
-        self.render_text_popups(ui);
 
         self.render_error_popup(ui);
 
@@ -210,98 +194,6 @@ impl AppState {
             });
         if dismiss {
             self.popups.errors.remove(0);
-        }
-    }
-
-    fn render_text_popups(&mut self, ui: &mut Ui) {
-        let text = &mut self.config.hud.overlay_text;
-        let mut changed = false;
-        changed |= text_settings_popup(
-            ui,
-            "Status Text",
-            &mut text.status_text,
-            &mut self.popups.text,
-            "status_text",
-        );
-        changed |= text_settings_popup(
-            ui,
-            "Player Name",
-            &mut text.player_name,
-            &mut self.popups.text,
-            "player_name",
-        );
-        changed |= text_settings_popup(
-            ui,
-            "Player Armor Tags",
-            &mut text.player_armor_tags,
-            &mut self.popups.text,
-            "player_armor_tags",
-        );
-        changed |= text_settings_popup(
-            ui,
-            "Player Tool Tags",
-            &mut text.player_tool_tags,
-            &mut self.popups.text,
-            "player_tool_tags",
-        );
-        changed |= text_settings_popup(
-            ui,
-            "Weapon Icon",
-            &mut text.weapon_icon,
-            &mut self.popups.text,
-            "weapon_icon",
-        );
-        changed |= text_settings_popup(
-            ui,
-            "Ammo",
-            &mut text.ammo_text,
-            &mut self.popups.text,
-            "ammo_text",
-        );
-        changed |= text_settings_popup(
-            ui,
-            "Weapon Name",
-            &mut text.weapon_name,
-            &mut self.popups.text,
-            "weapon_name",
-        );
-        changed |= text_settings_popup(
-            ui,
-            "Bomb Timer",
-            &mut text.bomb_timer,
-            &mut self.popups.text,
-            "bomb_timer",
-        );
-        changed |= text_settings_popup(
-            ui,
-            "Grenade Name",
-            &mut text.grenade_name,
-            &mut self.popups.text,
-            "grenade_name",
-        );
-        changed |= text_settings_popup(
-            ui,
-            "Grenade Lineup",
-            &mut text.grenade_lineup,
-            &mut self.popups.text,
-            "grenade_lineup",
-        );
-        changed |= text_settings_popup(
-            ui,
-            "Keybind List",
-            &mut text.keybind_list,
-            &mut self.popups.text,
-            "keybind_list",
-        );
-        changed |= text_settings_popup(
-            ui,
-            "Spectator List",
-            &mut text.spectator_list,
-            &mut self.popups.text,
-            "spectator_list",
-        );
-        if changed {
-            self.send_config_game();
         }
     }
 }

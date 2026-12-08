@@ -47,7 +47,6 @@ impl GameManager {
             while let Ok(message) = self.channel.try_receive() {
                 match message {
                     GameMessage::Config(config) => self.config = *config,
-                    GameMessage::Grenades(grenades) => self.cs2.set_grenades(*grenades),
                 }
             }
 

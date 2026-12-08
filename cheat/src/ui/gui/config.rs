@@ -8,7 +8,6 @@ use crate::{
     ui::{
         app::AppState,
         color::Colors,
-        grenades::read_grenades,
         gui::helpers::{collapsing_open, open_url, scroll},
     },
 };
@@ -24,8 +23,6 @@ impl AppState {
             collapsing_open(right, "Configs", |right| {
                 if right.button("Refresh").clicked() {
                     self.config_files.available = available_configs();
-                    self.grenade_ui.grenades = read_grenades();
-                    self.send_grenades_game();
                 }
 
                 right.horizontal(|right| {

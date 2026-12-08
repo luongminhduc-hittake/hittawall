@@ -6,7 +6,7 @@ use crate::{
         BoxMode, DrawMode, SnaplineAnchor, SnaplineMode, SnaplineTarget, VisibilityMode,
     },
     math::{world_to_screen, world_to_screen_normalized},
-    ui::{app::AppState, color::Colors},
+    ui::app::AppState,
 };
 
 impl AppState {
@@ -18,12 +18,7 @@ impl AppState {
             _ => {}
         }
 
-        let sound_event = self.player_sounds.get(&player.steam_id);
-        let sound_alpha = if self.config.player.sound.enabled {
-            self.player_sound_alpha(player, sound_event, data)
-        } else {
-            None
-        };
+        let sound_alpha = Some(1.0);
 
         let visible_only = self.config.player.visibility == VisibilityMode::VisibleOnly;
         if !visible_only || player.visible {
@@ -31,17 +26,6 @@ impl AppState {
             self.player_tracers(painter, player, data, sound_alpha);
         }
         self.skeleton(painter, player, data, sound_alpha);
-    }
-
-    pub(super) fn player_color(color: i32) -> Color32 {
-        match color {
-            0 => Colors::BLUE,
-            1 => Colors::GREEN,
-            2 => Colors::YELLOW,
-            3 => Colors::ORANGE,
-            4 => Colors::PURPLE,
-            _ => Colors::SUBTEXT,
-        }
     }
 
     fn player_box(&self, painter: &Painter, player: &PlayerData, data: &Data, alpha: Option<f32>) {
@@ -73,7 +57,6 @@ impl AppState {
                     self.config.player.box_invisible_color
                 }
             }
-            DrawMode::PlayerColor => Self::player_color(player.color),
         };
 
         color = Self::alpha(color, alpha);
@@ -123,132 +106,6 @@ impl AppState {
                 draw_bar(offset, player.armor as f32 / 100.0, Color32::BLUE);
             }
         }
-
-        let pad = 4.0 * esp_scale;
-        let mut offset = 0.0;
-
-        if self.config.player.player_name {
-            let cat = &self.config.hud.overlay_text.player_name;
-            let fs = cat.font_size * esp_scale;
-            let color = if cat.use_player_color {
-                Self::player_color(player.color)
-            } else {
-                cat.color
-            };
-            let anchor = corners.anchor(cat.position, pad, offset);
-            self.text_sized(
-                painter,
-                &player.name,
-                anchor,
-                cat.align.to_align2(),
-                Self::alpha(color, alpha),
-                fs,
-            );
-            offset += fs;
-        }
-
-        if self.config.player.tool_tags {
-            let cat = &self.config.hud.overlay_text.player_tool_tags;
-            let fs = cat.font_size * esp_scale;
-            let color = if cat.use_player_color {
-                Self::player_color(player.color)
-            } else {
-                cat.color
-            };
-            let anchor = corners.anchor(cat.position, pad, offset);
-            if player.has_defuser {
-                self.text_sized(
-                    painter,
-                    "\u{e00f}",
-                    anchor,
-                    cat.align.to_align2(),
-                    Self::alpha(color, alpha),
-                    fs,
-                );
-                offset += fs;
-            }
-            if player.has_bomb {
-                let anchor = corners.anchor(cat.position, pad, offset);
-                self.text_sized(
-                    painter,
-                    "\u{e01e}",
-                    anchor,
-                    cat.align.to_align2(),
-                    Self::alpha(color, alpha),
-                    fs,
-                );
-                offset += fs;
-            }
-        }
-
-        if self.config.player.armor_tags {
-            let cat = &self.config.hud.overlay_text.player_armor_tags;
-            let fs = cat.font_size * esp_scale;
-            let color = if cat.use_player_color {
-                Self::player_color(player.color)
-            } else {
-                cat.color
-            };
-
-            let anchor = corners.anchor(cat.position, pad, offset);
-
-            if player.has_helmet {
-                self.text_sized(
-                    painter,
-                    "\u{e017}",
-                    anchor,
-                    cat.align.to_align2(),
-                    Self::alpha(color, alpha),
-                    fs,
-                );
-            } else if player.armor > 0 {
-                self.text_sized(
-                    painter,
-                    "\u{e03f}",
-                    anchor,
-                    cat.align.to_align2(),
-                    Self::alpha(color, alpha),
-                    fs,
-                );
-            }
-        }
-
-        if self.config.player.weapon_icon {
-            let icon_cat = &self.config.hud.overlay_text.weapon_icon;
-            let ammo_cat = &self.config.hud.overlay_text.ammo_text;
-            let ifs = icon_cat.font_size * esp_scale;
-            let afs = ammo_cat.font_size * esp_scale;
-            let icon_color = if icon_cat.use_player_color {
-                Self::player_color(player.color)
-            } else {
-                icon_cat.color
-            };
-            let ammo_color = if ammo_cat.use_player_color {
-                Self::player_color(player.color)
-            } else {
-                ammo_cat.color
-            };
-            let icon_anchor = corners.anchor(icon_cat.position, 0.0, 0.0);
-            self.text_sized(
-                painter,
-                player.weapon.to_icon().to_string(),
-                icon_anchor,
-                icon_cat.align.to_align2(),
-                Self::alpha(icon_color, alpha),
-                ifs,
-            );
-            if player.ammo.0 >= 0 {
-                let ammo_anchor = corners.anchor(ammo_cat.position, 0.0, afs);
-                self.text_sized(
-                    painter,
-                    format!("{}/{}", player.ammo.0, player.ammo.1),
-                    ammo_anchor,
-                    ammo_cat.align.to_align2(),
-                    Self::alpha(ammo_color, alpha),
-                    afs,
-                );
-            }
-        }
     }
 
     fn player_tracers(
@@ -265,7 +122,6 @@ impl AppState {
         let color: Color32 = match mode {
             SnaplineMode::None => return,
             SnaplineMode::Color => self.config.player.snapline_color,
-            SnaplineMode::PlayerColor => Self::player_color(player.color),
             SnaplineMode::Distance => {
                 const MAX_DIST: f32 = 3000.0;
                 let dist: u8 = (data
@@ -346,7 +202,6 @@ impl AppState {
                 self.config.player.skeleton_color.a(),
             ),
             DrawMode::Color => self.config.player.skeleton_color,
-            DrawMode::PlayerColor => Self::player_color(player.color),
         };
         if let Some(alpha) = alpha {
             color = Self::alpha(color, alpha);
