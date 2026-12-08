@@ -17,8 +17,8 @@ ESP overlay for Counter-Strike 2 on Linux. A modified fork of
   the map collision mesh, cached under `bvh/` after the first load of a map
 - Behind wall draws a player when exactly one wall layer stands between you and
   them, at any distance. `wall_thickness` is the widest slab counted as one
-  layer, in game units; `0` drops the layer check. Two walls pressed together
-  read as one, and a wall thicker than the limit reads as two
+  layer, in game units, default `128`; `0` drops the layer check. Two walls
+  pressed together read as one, and a wall thicker than the limit reads as two
 - Range filter `max_distance` in game units, `0` means no limit. Behind wall
   ignores it
 - Show friendlies

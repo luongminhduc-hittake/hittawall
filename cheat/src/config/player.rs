@@ -118,7 +118,7 @@ impl Default for PlayerConfig {
             armor_bar: true,
             visibility: VisibilityMode::All,
             max_distance: 0.0,
-            wall_thickness: 32.0,
+            wall_thickness: 128.0,
         }
     }
 }
@@ -188,14 +188,14 @@ snaplines = "PlayerColor"
     }
 
     #[test]
-    fn default_wall_thickness_is_32() {
-        assert_eq!(Config::default().player.wall_thickness, 32.0);
+    fn default_wall_thickness_is_128() {
+        assert_eq!(Config::default().player.wall_thickness, 128.0);
 
         // config cũ thiếu hẳn field thì lấy default, không bị 0
         let legacy = "[player]\nvisibility = \"InvisibleOnly\"\n";
         let config: Config = toml::from_str(legacy).expect("config cu phai nap duoc");
 
-        assert_eq!(config.player.wall_thickness, 32.0);
+        assert_eq!(config.player.wall_thickness, 128.0);
         assert_eq!(config.player.visibility, VisibilityMode::InvisibleOnly);
     }
 
@@ -233,7 +233,7 @@ snaplines = "PlayerColor"
     #[test]
     fn behind_wall_shown_applies_layers_and_thickness() {
         let config = PlayerConfig {
-            wall_thickness: 32.0,
+            wall_thickness: 128.0,
             ..Default::default()
         };
         assert!(
