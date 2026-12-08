@@ -1,72 +1,42 @@
 # Operating Systems
 
-## NixOS
-
-Add `"input"` to your user's `extraGroups` in `configuration.nix`:
-
-```nix
-users.users.yourname = {
-  isNormalUser = true;
-  extraGroups = [ "wheel" "input" ];
-};
-```
-
-Then rebuild and reboot:
+`hittawall` needs `CAP_SYS_PTRACE` to read CS2's memory. Instead of groups or
+udev rules, set the capability on the binary:
 
 ```bash
-sudo nixos-rebuild switch
-sudo reboot
+sudo setcap cap_sys_ptrace+ep ./target/release/hittawall
 ```
 
-After reboot:
+This is wiped by every rebuild, so re-run it after `cargo build --release`.
+`setup.sh` does it for you.
 
-```bash
-git clone https://github.com/avitran0/deadlocked
-cd deadlocked
-direnv allow
-cargo run --release
-```
-
-Everything is configured in `flake.nix` and `nix/shell.nix`.
-
-<br>
-
-## Fedora Atomic
-
-```bash
-grep -E '^input:' /usr/lib/group | sudo tee -a /etc/group
-sudo usermod -aG input "$USER"
-```
-
-> **Restart your machine (required)**
-
-```bash
-git clone --recursive https://github.com/avitran0/deadlocked
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-```
-
-<br>
-<br>
+If it still reports `process-memory`, check `cat /proc/sys/kernel/yama/ptrace_scope`:
+`1` needs the capability, `2`/`3` need it too and are stricter.
 
 # Window Managers
 
 ## Hyprland
 
-The setup script automatically adds the required `no_blur` window rule for users running the Lua configuration format.
+Hyprland blurs the transparent overlay, which blurs the game behind it. Add a
+rule for the overlay window (title `hittawall_overlay`). `setup.sh` adds it
+automatically for the Lua configuration format.
 
 ```lua
-hl.window_rule({
-	match = {
-		title = "^(deadlocked_overlay)$",
-	},
-	no_blur = true,
-})
-
+o.window({ title = "^(hittawall_overlay)$" }, { no_blur = true, no_shadow = true, no_anim = true })
 ```
 
-If you're using the legacy .conf configuration (_Deprecated as of Hyprland 0.55, but still supported_) , add the following rule manually to `hyprland.conf`:
+Legacy `.conf` configuration (_deprecated as of Hyprland 0.55, but still
+supported_):
 
 ```conf
-windowrule = no_blur 1, match:title ^(deadlocked_overlay)$
+windowrule = no_blur 1, match:title ^(hittawall_overlay)$
 ```
-Hyprland has poor X11 support for the techniques this cheat uses, not much i can do about that. May require additional tweaks.
+
+Hyprland has poor X11 support for the techniques this overlay uses, and may
+require additional tweaks. Other window managers generally behave better.
+
+## GNOME / KDE
+
+Best support. KDE needs the compositor enabled (**Display and Monitor** →
+**Compositor** → **Enable compositor on startup**); without it the overlay is
+black.

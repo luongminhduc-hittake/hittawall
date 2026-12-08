@@ -28,4 +28,3 @@ build_and_stage() {
 }
 
 build_and_stage hittawall
-build_and_stage hittawall-reduced-models --features reduced-models

@@ -1,47 +1,40 @@
 #!/usr/bin/env bash
+set -euo pipefail
 
-UDEV_RULE_FILE="/etc/udev/rules.d/99-uinput.rules"
-UINPUT_GROUP="uinput"
-CURRENT_USER=$(whoami)
+# hittawall setup: grants the capability needed to read CS2 memory (ptrace) and,
+# on Hyprland, stops the compositor from blurring the full-screen overlay.
+#
+# Re-run the setcap step after every `cargo build --release`: capabilities live
+# on the file and a rebuild replaces it.
 
-sudo modprobe uinput
+BIN="${1:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/target/release/hittawall}"
 
-echo 'KERNEL=="uinput", MODE="0660", GROUP="uinput", TAG+="uaccess"' | sudo tee "$UDEV_RULE_FILE" > /dev/null
-echo "created udev file: $UDEV_RULE_FILE"
-
-if ! getent group "$UINPUT_GROUP" > /dev/null; then
-  sudo groupadd "$UINPUT_GROUP"
-  echo "created group $UINPUT_GROUP"
+if [[ ! -f "$BIN" ]]; then
+  echo "error: binary not found: $BIN" >&2
+  echo "build it first: cargo build --release --bin hittawall" >&2
+  exit 1
 fi
 
-sudo usermod -aG "$UINPUT_GROUP" "$CURRENT_USER"
-echo "added user $CURRENT_USER to group $UINPUT_GROUP"
+if ! command -v setcap > /dev/null; then
+  echo "error: setcap not found (install libcap / libcap2-bin)" >&2
+  exit 1
+fi
 
-sudo udevadm control --reload-rules
-sudo udevadm trigger --action=add --sysname-match=uinput
-sudo udevadm settle
-echo "reloaded udev rules"
+sudo setcap cap_sys_ptrace+ep "$BIN"
+echo "granted cap_sys_ptrace+ep to $BIN"
 
-echo "uinput" | sudo tee /etc/modules-load.d/uinput.conf > /dev/null
-
-if [ "$XDG_CURRENT_DESKTOP" = "Hyprland" ]; then
+if [ "${XDG_CURRENT_DESKTOP:-}" = "Hyprland" ]; then
   echo "detected Hyprland as window manager"
 
-  RULE='
--- hittawall_overlay no_blur windowrule
-hl.window_rule({
-    match = {
-        title = "^(hittawall_overlay)$",
-    },
-    no_blur = true,
-})'
+  RULE='-- hittawall_overlay no_blur windowrule
+o.window({ title = "^(hittawall_overlay)$" }, { no_blur = true, no_shadow = true, no_anim = true })'
 
   LUA_FILE="$HOME/.config/hypr/hyprland.lua"
 
   if grep -Fq 'title = "^(hittawall_overlay)$"' "$LUA_FILE"; then
-    echo "hittawall_overlay no_blur windowrule has already been added, skipping"
+    echo "hittawall_overlay no_blur windowrule already present, skipping"
   else
     echo "$RULE" >> "$LUA_FILE"
-    echo "added no_blur windowrule to Hyprland"
+    echo "added no_blur windowrule to $LUA_FILE (run 'hyprctl reload' to apply)"
   fi
 fi
