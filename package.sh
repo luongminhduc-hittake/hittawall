@@ -14,10 +14,10 @@ build_and_stage() {
     cross build \
         --release \
         --target "x86_64-unknown-linux-gnu" \
-        --bin deadlocked \
+        --bin hittawall \
         "$@"
 
-    local binary="${ROOT_DIR}/target/x86_64-unknown-linux-gnu/release/deadlocked"
+    local binary="${ROOT_DIR}/target/x86_64-unknown-linux-gnu/release/hittawall"
     if [[ ! -f "$binary" ]]; then
         echo "error: expected build output not found: $binary" >&2
         exit 1
@@ -27,5 +27,5 @@ build_and_stage() {
     echo "generated ${OUTPUT_DIR}/${output_name}"
 }
 
-build_and_stage deadlocked
-build_and_stage deadlocked-reduced-models --features reduced-models
+build_and_stage hittawall
+build_and_stage hittawall-reduced-models --features reduced-models

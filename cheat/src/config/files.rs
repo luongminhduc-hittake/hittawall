@@ -94,7 +94,7 @@ pub fn store(kind: &str, path: &Path, contents: Result<String, String>) {
                     format!("Could not serialize {kind}."),
                 )
                 .details(reason)
-                .fix("This is a bug in deadlocked. Please report it, including deadlocked.log."),
+                .fix("This is a bug in hittawall. Please report it, including hittawall.log."),
             );
             return;
         }

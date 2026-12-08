@@ -28,18 +28,18 @@ if [ "$XDG_CURRENT_DESKTOP" = "Hyprland" ]; then
   echo "detected Hyprland as window manager"
 
   RULE='
--- deadlocked_overlay no_blur windowrule
+-- hittawall_overlay no_blur windowrule
 hl.window_rule({
     match = {
-        title = "^(deadlocked_overlay)$",
+        title = "^(hittawall_overlay)$",
     },
     no_blur = true,
 })'
 
   LUA_FILE="$HOME/.config/hypr/hyprland.lua"
 
-  if grep -Fq 'title = "^(deadlocked_overlay)$"' "$LUA_FILE"; then
-    echo "deadlocked_overlay no_blur windowrule has already been added, skipping"
+  if grep -Fq 'title = "^(hittawall_overlay)$"' "$LUA_FILE"; then
+    echo "hittawall_overlay no_blur windowrule has already been added, skipping"
   else
     echo "$RULE" >> "$LUA_FILE"
     echo "added no_blur windowrule to Hyprland"

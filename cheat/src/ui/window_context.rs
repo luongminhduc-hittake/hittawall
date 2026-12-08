@@ -39,12 +39,12 @@ impl WindowContext {
                 .with_window_level(winit::window::WindowLevel::AlwaysOnTop)
                 .with_override_redirect(true)
                 .with_x11_window_type(vec![WindowType::Tooltip])
-                .with_title("deadlocked_overlay")
+                .with_title("hittawall_overlay")
         } else {
             winit::window::WindowAttributes::default()
                 .with_inner_size(winit::dpi::LogicalSize::new(750, 450))
                 .with_visible(true)
-                .with_title("deadlocked")
+                .with_title("hittawall")
         };
 
         let config_template_builder = if overlay {

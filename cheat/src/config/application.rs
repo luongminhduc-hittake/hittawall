@@ -1,17 +1,15 @@
 use std::{path::PathBuf, sync::LazyLock};
 
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
 use crate::config::{BASE_PATH, DEFAULT_CONFIG_NAME, files};
 
-pub static APP_CONFIG_PATH: LazyLock<PathBuf> = LazyLock::new(|| BASE_PATH.join("deadlocked.toml"));
+pub static APP_CONFIG_PATH: LazyLock<PathBuf> = LazyLock::new(|| BASE_PATH.join("hittawall.toml"));
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ApplicationConfig {
     pub first_launch: bool,
-    pub radar_uuid: Uuid,
     pub config_name: String,
     pub overlay_enabled: bool,
 }
@@ -20,7 +18,6 @@ impl Default for ApplicationConfig {
     fn default() -> Self {
         Self {
             first_launch: true,
-            radar_uuid: Uuid::new_v4(),
             config_name: DEFAULT_CONFIG_NAME.to_owned(),
             overlay_enabled: true,
         }

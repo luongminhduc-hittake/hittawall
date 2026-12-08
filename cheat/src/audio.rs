@@ -159,7 +159,7 @@ fn open_audio() -> Option<Audio> {
                 AppError::new(
                     "audio",
                     "No audio output",
-                    "Hitmarker sounds are disabled. deadlocked will retry.",
+                    "Hitmarker sounds are disabled. hittawall will retry.",
                 )
                 .details(reason),
             );

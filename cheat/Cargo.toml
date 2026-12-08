@@ -1,5 +1,5 @@
 [package]
-name = "deadlocked"
+name = "hittawall"
 version = "1.4.1"
 edition = "2024"
 
@@ -32,16 +32,10 @@ glutin-winit = { version = "0.5", default-features = false, features = [
     "egl",
 ] }
 nix = { version = "0.32", features = ["ioctl"] }
-rand = "0.10"
-rand_distr = "0.6"
 rodio = "0.23"
-semver = "1.0"
 toml = "1.0"
-ureq = { version = "3", features = ["json"] }
-urlencoding = "2.1"
 winit = { version = "0.30", default-features = false, features = ["x11"] }
 
 [features]
 default = []
 reduced-models = []
-read-only = []
