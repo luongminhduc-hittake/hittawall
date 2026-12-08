@@ -16,10 +16,7 @@ impl AppState {
                 return;
             }
             VisibilityMode::BehindWall
-                if !self
-                    .config
-                    .player
-                    .behind_wall_shown(player.visible, player.wall_gap) =>
+                if !self.config.player.behind_wall_shown(player.wall_layers) =>
             {
                 return;
             }

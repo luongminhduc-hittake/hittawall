@@ -69,15 +69,30 @@ pub struct PlayerConfig {
     pub armor_bar: bool,
     pub visibility: VisibilityMode,
     pub max_distance: f32,
-    /// max gap in world units between the wall and the target, `0` disables the check
-    pub gap_threshold: f32,
+    /// max thickness in world units of **one** wall layer; `0` disables the thickness check
+    #[serde(alias = "gap_threshold")]
+    pub wall_thickness: f32,
 }
 
 impl PlayerConfig {
-    /// `BehindWall`: show only when fully hidden and its nearest wall is close enough.
-    /// `gap` is `f32::INFINITY` when the distance could not be measured.
-    pub fn behind_wall_shown(&self, visible: bool, gap: f32) -> bool {
-        !visible && (self.gap_threshold <= 0.0 || gap <= self.gap_threshold)
+    /// `BehindWall`: shown when fully hidden **and** behind exactly one wall layer.
+    /// `layers == 0` means visible or not measurable.
+    pub fn behind_wall_shown(&self, layers: u8) -> bool {
+        layers >= 1 && (self.wall_thickness <= 0.0 || layers == 1)
+    }
+
+    /// `BehindWall` ignores the range limit: one wall layer is the only condition.
+    pub fn effective_max_distance(&self) -> f32 {
+        if self.visibility == VisibilityMode::BehindWall {
+            0.0
+        } else {
+            self.max_distance
+        }
+    }
+
+    /// `BehindWall` does not read `skeleton[*].visibility`, so skip the 96 rays/player/frame.
+    pub fn needs_bone_visibility(&self) -> bool {
+        self.visibility != VisibilityMode::BehindWall
     }
 }
 
@@ -103,7 +118,7 @@ impl Default for PlayerConfig {
             armor_bar: true,
             visibility: VisibilityMode::All,
             max_distance: 0.0,
-            gap_threshold: 64.0,
+            wall_thickness: 32.0,
         }
     }
 }
@@ -137,16 +152,6 @@ snaplines = "PlayerColor"
     }
 
     #[test]
-    fn legacy_config_without_gap_threshold_uses_default() {
-        let legacy = "[player]\nvisibility = \"InvisibleOnly\"\n";
-        let config: Config =
-            toml::from_str(legacy).expect("config cu thieu gap_threshold phai nap duoc");
-
-        assert_eq!(config.player.gap_threshold, 64.0);
-        assert_eq!(config.player.visibility, VisibilityMode::InvisibleOnly);
-    }
-
-    #[test]
     fn behind_wall_variant_parses() {
         let text = "[player]\nvisibility = \"BehindWall\"\n";
         let config: Config = toml::from_str(text).expect("variant BehindWall phai nap duoc");
@@ -155,52 +160,133 @@ snaplines = "PlayerColor"
     }
 
     #[test]
-    fn gap_threshold_zero_parses() {
-        let text = "[player]\ngap_threshold = 0.0\n";
-        let config: Config = toml::from_str(text).expect("gap_threshold = 0 phai nap duoc");
+    fn needs_bone_visibility_skips_behind_wall() {
+        let behind_wall = PlayerConfig {
+            visibility: VisibilityMode::BehindWall,
+            ..Default::default()
+        };
+        assert!(
+            !behind_wall.needs_bone_visibility(),
+            "BehindWall khong doc skeleton[*].visibility"
+        );
 
-        assert_eq!(config.player.gap_threshold, 0.0);
+        for mode in [
+            VisibilityMode::All,
+            VisibilityMode::VisibleOnly,
+            VisibilityMode::InvisibleOnly,
+        ] {
+            let config = PlayerConfig {
+                visibility: mode,
+                ..Default::default()
+            };
+            assert!(
+                config.needs_bone_visibility(),
+                "{:?} van can visibility tung bone",
+                config.visibility
+            );
+        }
     }
 
     #[test]
-    fn behind_wall_shown_applies_visibility_and_gap() {
-        let mut config = PlayerConfig::default();
-        assert!(
-            !config.behind_wall_shown(true, 10.0),
-            "nhin thay -> khong hien"
-        );
-        assert!(
-            !config.behind_wall_shown(false, f32::INFINITY),
-            "khong xac dinh gap -> khong hien"
-        );
-        assert!(
-            !config.behind_wall_shown(false, 100.0),
-            "xa tuong hon nguong -> khong hien"
-        );
-        assert!(config.behind_wall_shown(false, 10.0), "dinh tuong -> hien");
-        assert!(
-            !config.behind_wall_shown(false, f32::NAN),
-            "gap NaN -> fail-closed, khong hien"
-        );
+    fn default_wall_thickness_is_32() {
+        assert_eq!(Config::default().player.wall_thickness, 32.0);
 
-        config.gap_threshold = 0.0;
-        assert!(
-            config.behind_wall_shown(false, f32::INFINITY),
-            "0 = tat nguong, dieu kien 3 bi bo qua"
-        );
+        // config cũ thiếu hẳn field thì lấy default, không bị 0
+        let legacy = "[player]\nvisibility = \"InvisibleOnly\"\n";
+        let config: Config = toml::from_str(legacy).expect("config cu phai nap duoc");
+
+        assert_eq!(config.player.wall_thickness, 32.0);
+        assert_eq!(config.player.visibility, VisibilityMode::InvisibleOnly);
     }
 
     #[test]
-    fn config_round_trips_behind_wall() {
-        let text = "[player]\nvisibility = \"BehindWall\"\ngap_threshold = 32.0\n";
+    fn wall_thickness_alias_reads_gap_threshold() {
+        // config thật của Cậu Chủ đang có key cũ; đổi tên không được làm mất số
+        let legacy = "[player]\ngap_threshold = 256.0\n";
+        let config: Config = toml::from_str(legacy).expect("config cu phai nap duoc");
+
+        assert_eq!(config.player.wall_thickness, 256.0);
+    }
+
+    #[test]
+    fn wall_thickness_round_trips() {
+        let text = "[player]\nvisibility = \"BehindWall\"\nwall_thickness = 12.0\n";
         let config: Config = toml::from_str(text).expect("phai nap duoc");
         let written = toml::to_string(&config).expect("phai ghi duoc");
 
         assert!(written.contains("BehindWall"), "phai ghi ra ten variant");
-        assert!(written.contains("32.0"), "phai ghi ra gap_threshold");
+        assert!(
+            written.contains("wall_thickness"),
+            "phai ghi ra ten field moi"
+        );
+        assert_eq!(
+            written.matches("thickness").count(),
+            1,
+            "chi duoc co dung mot field do day trong file ghi ra"
+        );
 
         let back: Config = toml::from_str(&written).expect("phai doc lai duoc");
         assert_eq!(back.player.visibility, VisibilityMode::BehindWall);
-        assert_eq!(back.player.gap_threshold, 32.0);
+        assert_eq!(back.player.wall_thickness, 12.0);
+    }
+
+    #[test]
+    fn behind_wall_shown_applies_layers_and_thickness() {
+        let config = PlayerConfig {
+            wall_thickness: 32.0,
+            ..Default::default()
+        };
+        assert!(
+            !config.behind_wall_shown(0),
+            "0 lop = dang lo -> khong hien"
+        );
+        assert!(config.behind_wall_shown(1), "dung mot lop tuong -> hien");
+        assert!(!config.behind_wall_shown(2), "hai lop tuong -> khong hien");
+
+        let config = PlayerConfig {
+            wall_thickness: 0.0,
+            ..Default::default()
+        };
+        assert!(
+            config.behind_wall_shown(1),
+            "0 = tat kiem tra do day, van phai bi che"
+        );
+        assert!(
+            config.behind_wall_shown(2),
+            "0 = tat kiem tra do day, may lop cung hien"
+        );
+        assert!(
+            !config.behind_wall_shown(0),
+            "tat do day khong bien nguoi dang lo thanh bi che"
+        );
+    }
+
+    #[test]
+    fn effective_max_distance_drops_range_in_behind_wall() {
+        let config = |visibility, max_distance| PlayerConfig {
+            visibility,
+            max_distance,
+            ..Default::default()
+        };
+
+        assert_eq!(
+            config(VisibilityMode::BehindWall, 1100.0).effective_max_distance(),
+            0.0,
+            "BehindWall bo gioi han tam"
+        );
+        assert_eq!(
+            config(VisibilityMode::BehindWall, 0.0).effective_max_distance(),
+            0.0
+        );
+        assert_eq!(
+            config(VisibilityMode::All, 1100.0).effective_max_distance(),
+            1100.0,
+            "cac mode cu giu nguyen gioi han tam"
+        );
+        assert_eq!(
+            config(VisibilityMode::All, 0.0).effective_max_distance(),
+            0.0,
+            "0 = khong gioi han"
+        );
     }
 }

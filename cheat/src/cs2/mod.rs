@@ -11,7 +11,10 @@ use crate::{
         offsets::Offsets,
     },
     os::process::Process,
-    parser::{bvh::Bvh, load_map, read_map, save_map},
+    parser::{
+        bvh::{Bvh, BvhHit},
+        load_map, read_map, save_map,
+    },
 };
 
 pub mod bvh;
@@ -122,9 +125,11 @@ impl CS2 {
         let is_ffa = self.is_ffa();
         let active_pawn = observer.pawn;
 
-        let max_distance = config.player.max_distance;
         let behind_wall = config.player.visibility == VisibilityMode::BehindWall;
+        // mode BehindWall: điều kiện duy nhất là một lớp tường, không giới hạn tầm
+        let max_distance = config.player.effective_max_distance();
         let observer_position = observer.position(self);
+        let mut hits: Vec<BvhHit> = Vec::new();
 
         for player in &self.players {
             if spectator_target.is_some() && player.pawn == active_pawn {
@@ -139,9 +144,19 @@ impl CS2 {
                 }
             }
 
-            let (bones, skeleton) = player.skeleton_and_bones_with_visibility(self, observer);
-            let wall_gap = if behind_wall {
-                player.wall_gap(self, observer, &bones)
+            let (bones, skeleton) = player.skeleton_and_bones_with_visibility(
+                self,
+                observer,
+                config.player.needs_bone_visibility(),
+            );
+            let wall_layers = if behind_wall {
+                player.wall_layers(
+                    self,
+                    observer,
+                    &bones,
+                    config.player.wall_thickness,
+                    &mut hits,
+                )
             } else {
                 None
             };
@@ -156,9 +171,9 @@ impl CS2 {
                 head: player.bone_position(self, Bones::Head.u64()),
                 bones,
                 skeleton,
-                wall_gap: wall_gap.unwrap_or(f32::INFINITY),
+                wall_layers: wall_layers.unwrap_or(0),
                 visible: if behind_wall {
-                    wall_gap.is_none()
+                    wall_layers.is_none()
                 } else {
                     player.visible(self, observer)
                 },
@@ -174,8 +189,11 @@ impl CS2 {
             }
         }
 
-        let (local_bones, local_skeleton) =
-            local_player.skeleton_and_bones_with_visibility(self, &local_player);
+        let (local_bones, local_skeleton) = local_player.skeleton_and_bones_with_visibility(
+            self,
+            &local_player,
+            config.player.needs_bone_visibility(),
+        );
         data.local_player = PlayerData {
             steam_id: local_player.steam_id(self),
             money: local_player.money(self),
@@ -187,7 +205,7 @@ impl CS2 {
             head: local_player.bone_position(self, Bones::Head.u64()),
             bones: local_bones,
             skeleton: local_skeleton,
-            wall_gap: f32::INFINITY,
+            wall_layers: 0,
             visible: true,
             collision_mins: local_player.collision_bounds(self).0,
             collision_maxs: local_player.collision_bounds(self).1,

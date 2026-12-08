@@ -109,9 +109,9 @@ impl AppState {
 
             if drag(
                 ui,
-                "Wall gap (u)",
-                DragValue::new(&mut self.config.player.gap_threshold)
-                    .range(0.0..=256.0)
+                "Wall thickness (u)",
+                DragValue::new(&mut self.config.player.wall_thickness)
+                    .range(0.0..=512.0)
                     .speed(1.0)
                     .suffix(" u"),
             ) {

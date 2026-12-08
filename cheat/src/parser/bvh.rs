@@ -2,6 +2,19 @@ use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
 const MAX_LEAF_COUNT: usize = 8;
+/// hard cap on `Bvh::segment_hits`: above this the measurement is treated as unknown
+pub const MAX_SEGMENT_HITS: usize = 64;
+
+/// one surface crossing collected by `Bvh::segment_hits`
+#[derive(Clone, Copy, Debug)]
+pub struct BvhHit {
+    pub t: f32,
+    /// |dot(direction_unit, face_normal_unit)|, clamped into [0.2, 1.0]
+    pub incidence: f32,
+    /// reserved for telling walls from glass/grate later; nothing reads it yet
+    #[allow(dead_code)]
+    pub shape: usize,
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -117,6 +130,14 @@ impl Triangle {
 
     pub fn aabb(&self) -> Aabb {
         Aabb::from_points(&[self.v0, self.v1, self.v2])
+    }
+
+    /// unit normal of the triangle's plane; `Vec3::ZERO` for a degenerate triangle
+    pub fn face_normal(&self) -> Vec3 {
+        (self.v1 - self.v0)
+            .cross(self.v2 - self.v0)
+            .try_normalize()
+            .unwrap_or(Vec3::ZERO)
     }
 
     pub fn centroid(&self) -> Vec3 {
@@ -310,6 +331,64 @@ impl Bvh {
             self.segment_nearest_hit(root, start, direction, distance, &mut best);
         }
         best
+    }
+
+    /// every surface crossing on the segment, **sorted by increasing `t`**.
+    /// Returns `false` when `MAX_SEGMENT_HITS` was exceeded — the caller must then treat
+    /// the measurement as unknown instead of guessing from a truncated list.
+    pub fn segment_hits(&self, start: Vec3, end: Vec3, out: &mut Vec<BvhHit>) -> bool {
+        out.clear();
+        let ray = end - start;
+        let distance = ray.length();
+        if !distance.is_finite() || distance <= f32::EPSILON {
+            return true;
+        }
+        let direction = ray / distance;
+        let complete = self
+            .root
+            .is_none_or(|root| self.segment_collect_hits(root, start, direction, distance, out));
+        out.sort_unstable_by(|a, b| a.t.total_cmp(&b.t));
+        complete
+    }
+
+    /// returns `false` as soon as the hit cap is exceeded
+    fn segment_collect_hits(
+        &self,
+        node_idx: usize,
+        origin: Vec3,
+        direction: Vec3,
+        max_t: f32,
+        out: &mut Vec<BvhHit>,
+    ) -> bool {
+        let node = &self.nodes[node_idx];
+        if !node.aabb().ray_intersect(origin, direction, max_t) {
+            return true;
+        }
+        match node {
+            BvhNode::Leaf { primitives, .. } => {
+                for &idx in primitives {
+                    let triangle = &self.triangles[idx];
+                    if let Some((t, _, _)) = triangle.ray_intersect(origin, direction)
+                        && t >= 0.0
+                        && t <= max_t
+                    {
+                        if out.len() >= MAX_SEGMENT_HITS {
+                            return false;
+                        }
+                        out.push(BvhHit {
+                            t,
+                            incidence: direction.dot(triangle.face_normal()).abs().clamp(0.2, 1.0),
+                            shape: triangle.shape,
+                        });
+                    }
+                }
+                true
+            }
+            BvhNode::Branch { left, right, .. } => {
+                self.segment_collect_hits(*left, origin, direction, max_t, out)
+                    && self.segment_collect_hits(*right, origin, direction, max_t, out)
+            }
+        }
     }
 
     fn segment_intersect_node(
@@ -572,5 +651,142 @@ mod tests {
         let bvh = bvh_of(vec![triangle]);
         assert!(bvh.has_line_of_sight(Vec3::ZERO, end));
         assert_eq!(bvh.first_hit_distance(Vec3::ZERO, end), None);
+    }
+
+    #[test]
+    fn segment_hits_collects_every_surface_in_order() {
+        // cố tình đưa tấm xa vào trước: kết quả phải được sắp theo `t`
+        let bvh = bvh_of(vec![wall(110.0), wall(100.0)]);
+        let mut hits = Vec::new();
+        let complete = bvh.segment_hits(Vec3::ZERO, Vec3::new(400.0, 0.0, 0.0), &mut hits);
+
+        assert!(complete, "duoi tran 64 hit thi phai complete");
+        assert_eq!(hits.len(), 2, "phai thu ca hai mat cat");
+        assert!((hits[0].t - 100.0).abs() < 0.01, "t[0] = {}", hits[0].t);
+        assert!((hits[1].t - 110.0).abs() < 0.01, "t[1] = {}", hits[1].t);
+    }
+
+    #[test]
+    fn segment_hits_stops_at_the_target() {
+        let bvh = bvh_of(vec![wall(500.0)]);
+        let mut hits = Vec::new();
+
+        assert!(bvh.segment_hits(Vec3::ZERO, Vec3::new(400.0, 0.0, 0.0), &mut hits));
+        assert!(hits.is_empty(), "tuong sau dich khong duoc tinh: {hits:?}");
+    }
+
+    #[test]
+    fn segment_hits_ignores_a_slanted_hit_past_the_target() {
+        let end = Vec3::new(400.0, 0.0, 0.0);
+        let direction = Vec3::new(1.0, 0.0, 0.0);
+        let triangle = slanted_wall();
+
+        // tầng AABB cho qua: đây là điều làm test này khác `stops_at_the_target`
+        assert!(
+            triangle.aabb().ray_intersect(Vec3::ZERO, direction, 400.0),
+            "AABB cua tam giac phai giao doan, neu khong test nay vo nghia"
+        );
+        let hit = triangle
+            .ray_intersect(Vec3::ZERO, direction)
+            .expect("tam giac phai bi cat");
+        assert!(
+            (hit.0 - 600.0).abs() < 0.01,
+            "diem cat that phai nam sau max_t = 400: {}",
+            hit.0
+        );
+
+        let bvh = bvh_of(vec![triangle]);
+        let mut hits = Vec::new();
+        assert!(bvh.segment_hits(Vec3::ZERO, end, &mut hits));
+        assert!(
+            hits.is_empty(),
+            "cap max_t phai loai hit o t = 600: {hits:?}"
+        );
+    }
+
+    #[test]
+    fn segment_hits_is_empty_for_degenerate_and_nan() {
+        let bvh = bvh_of(vec![wall(100.0)]);
+        let end = Vec3::new(400.0, 0.0, 0.0);
+        let mut hits = Vec::new();
+
+        assert!(bvh.segment_hits(Vec3::ZERO, end, &mut hits));
+        assert_eq!(hits.len(), 1);
+        // lần gọi sau phải clear `out` chứ không nối vào kết quả cũ
+        assert!(
+            bvh.segment_hits(Vec3::ZERO, Vec3::ZERO, &mut hits),
+            "doan suy bien van la complete"
+        );
+        assert!(hits.is_empty(), "doan suy bien phai rong: {hits:?}");
+
+        let nan = Vec3::splat(f32::NAN);
+        assert!(bvh.segment_hits(nan, end, &mut hits));
+        assert!(hits.is_empty(), "dau NaN phai rong: {hits:?}");
+        assert!(bvh.segment_hits(Vec3::ZERO, nan, &mut hits));
+        assert!(hits.is_empty(), "cuoi NaN phai rong: {hits:?}");
+    }
+
+    #[test]
+    fn segment_hits_reports_the_shape_id() {
+        let slab = |x: f32, shape: usize| {
+            Triangle::new(
+                Vec3::new(x, -50.0, -50.0),
+                Vec3::new(x, 50.0, -50.0),
+                Vec3::new(x, 0.0, 50.0),
+                0,
+                shape,
+            )
+        };
+        let bvh = bvh_of(vec![slab(100.0, 7), slab(300.0, 9)]);
+        let mut hits = Vec::new();
+
+        assert!(bvh.segment_hits(Vec3::ZERO, Vec3::new(400.0, 0.0, 0.0), &mut hits));
+        let shapes = hits
+            .iter()
+            .map(|hit| hit.shape)
+            .collect::<std::collections::HashSet<usize>>();
+        assert_eq!(shapes, std::collections::HashSet::from([7, 9]));
+    }
+
+    #[test]
+    fn segment_hits_reports_face_incidence() {
+        let end = Vec3::new(400.0, 0.0, 0.0);
+        let mut hits = Vec::new();
+
+        // mat phang vuong goc tia -> |cos| = 1
+        let flat = bvh_of(vec![wall(100.0)]);
+        assert!(flat.segment_hits(Vec3::ZERO, end, &mut hits));
+        assert_eq!(hits.len(), 1);
+        assert!(
+            (hits[0].incidence - 1.0).abs() < 0.01,
+            "mat vuong goc phai cho incidence 1.0: {}",
+            hits[0].incidence
+        );
+
+        // mat phang nghieng 60 do so voi tia -> |cos| = 0.5
+        let s = 3.0f32.sqrt() / 2.0;
+        let tangent = Vec3::new(-s, 0.5, 0.0);
+        let up = Vec3::new(0.0, 0.0, 1.0);
+        let center = Vec3::new(100.0, 0.0, 0.0);
+        let slanted = Triangle::new(
+            center - tangent * 200.0 - up * 200.0,
+            center + tangent * 200.0 - up * 200.0,
+            center + up * 200.0,
+            0,
+            0,
+        );
+        assert!(
+            (slanted.face_normal().normalize().dot(Vec3::X).abs() - 0.5).abs() < 0.01,
+            "tam giac phai nghieng dung 60 do, neu khong test nay vo nghia"
+        );
+
+        let slanted = bvh_of(vec![slanted]);
+        assert!(slanted.segment_hits(Vec3::ZERO, end, &mut hits));
+        assert_eq!(hits.len(), 1);
+        assert!(
+            (hits[0].incidence - 0.5).abs() < 0.01,
+            "mat nghieng 60 do phai cho incidence 0.5: {}",
+            hits[0].incidence
+        );
     }
 }

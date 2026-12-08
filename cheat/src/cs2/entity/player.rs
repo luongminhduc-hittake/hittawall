@@ -7,7 +7,7 @@ use strum::IntoEnumIterator;
 use crate::{
     constants::cs2::MESH_SKELETON_BONE_COUNT,
     cs2::{CS2, entity::base_entity::BaseEntity},
-    parser::bvh::Bvh,
+    parser::bvh::{Bvh, BvhHit},
 };
 
 const CHECKED_BONES: [Bones; 5] = [
@@ -18,18 +18,41 @@ const CHECKED_BONES: [Bones; 5] = [
     Bones::RightHand,
 ];
 
-/// smallest wall-to-bone gap over `CHECKED_BONES`; `None` when any checked bone is
-/// visible, missing from `bones`, or the mesh has nothing to hit
-fn gap_from_mesh(bvh: &Bvh, eye: Vec3, bones: &HashMap<Bones, Vec3>) -> Option<f32> {
-    let mut smallest: Option<f32> = None;
+/// largest number of obstacle layers between the eye and `CHECKED_BONES`; `None` when any
+/// checked bone is visible, missing from `bones`, or the mesh could not be measured.
+///
+/// A layer is one connected obstacle along a ray: consecutive surface crossings whose
+/// perpendicular distance is above `thickness` start a new layer.
+fn wall_layers_from_mesh(
+    bvh: &Bvh,
+    eye: Vec3,
+    bones: &HashMap<Bones, Vec3>,
+    thickness: f32,
+    hits: &mut Vec<BvhHit>,
+) -> Option<u8> {
+    let mut layers: Option<u8> = None;
     for bone in CHECKED_BONES {
         let position = *bones.get(&bone)?;
-        let distance = eye.distance(position);
-        let hit = bvh.first_hit_distance(eye, position)?;
-        let gap = (distance - hit).max(0.0);
-        smallest = Some(smallest.map_or(gap, |current| current.min(gap)));
+        let count = if thickness <= 0.0 {
+            // thickness check disabled: only "something is in the way" matters
+            bvh.first_hit_distance(eye, position)?;
+            1
+        } else {
+            if !bvh.segment_hits(eye, position, hits) || hits.is_empty() {
+                return None;
+            }
+            let mut count = 1;
+            for pair in hits.windows(2) {
+                let span = (pair[1].t - pair[0].t) * pair[0].incidence;
+                if span > thickness {
+                    count += 1;
+                }
+            }
+            count
+        };
+        layers = Some(layers.map_or(count, |current| current.max(count)));
     }
-    smallest
+    layers
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -202,6 +225,7 @@ impl Player {
         &self,
         cs2: &CS2,
         local_player: &Player,
+        bone_visibility: bool,
     ) -> (HashMap<Bones, Vec3>, Vec<BoneTransform>) {
         // read the skeleton once for esp and models
         let mut bones = HashMap::with_capacity(Bones::iter().len());
@@ -220,6 +244,13 @@ impl Player {
             .collect::<Vec<_>>();
         for bone in Bones::iter() {
             bones.insert(bone, skeleton[bone.u64() as usize].position);
+        }
+
+        if !bone_visibility {
+            for bone in &mut skeleton {
+                bone.visibility = 0.0;
+            }
+            return (bones, skeleton);
         }
 
         let eye_position = local_player.eye_position(cs2);
@@ -298,16 +329,18 @@ impl Player {
             .any(|bone| self.bone_visible(cs2, local_player, bone.u64()))
     }
 
-    /// `Some(gap)` only when every `CHECKED_BONES` bone is obstructed.
+    /// `Some(layers)` only when every `CHECKED_BONES` bone is obstructed.
     /// `None` when a bone is visible, the map mesh is missing, or bones could not be read.
-    pub fn wall_gap(
+    pub fn wall_layers(
         &self,
         cs2: &CS2,
         local_player: &Player,
         bones: &HashMap<Bones, Vec3>,
-    ) -> Option<f32> {
+        thickness: f32,
+        hits: &mut Vec<BvhHit>,
+    ) -> Option<u8> {
         let bvh = cs2.bvh.as_ref()?;
-        gap_from_mesh(bvh, local_player.eye_position(cs2), bones)
+        wall_layers_from_mesh(bvh, local_player.eye_position(cs2), bones, thickness, hits)
     }
 }
 
@@ -326,7 +359,7 @@ mod tests {
     use glam::Vec3;
     use shared::Bones;
 
-    use super::{CHECKED_BONES, gap_from_mesh};
+    use super::{CHECKED_BONES, wall_layers_from_mesh};
     use crate::parser::bvh::{Bvh, Triangle};
 
     /// tấm tường ở mặt phẳng `x`, đủ rộng để mọi tia gần trục x đều trúng
@@ -347,30 +380,138 @@ mod tests {
         bvh
     }
 
-    fn bones(positions: [Vec3; 5]) -> HashMap<Bones, Vec3> {
-        CHECKED_BONES
-            .iter()
-            .zip(positions)
-            .map(|(&bone, position)| (bone, position))
-            .collect()
+    fn mesh_of(triangles: Vec<Triangle>) -> Bvh {
+        let mut bvh = Bvh::new();
+        bvh.set(triangles, Vec::new());
+        bvh.build();
+        bvh
+    }
+
+    /// tấm nghiêng 60° so với trục x nên `|cos|` với tia `+x` là 0.5; đi qua `center`
+    fn tilted_wall(center: Vec3) -> Triangle {
+        let s = 3.0f32.sqrt() / 2.0;
+        let tangent = Vec3::new(-s, 0.5, 0.0);
+        let up = Vec3::new(0.0, 0.0, 1.0);
+        Triangle::new(
+            center - tangent * 200.0 - up * 200.0,
+            center + tangent * 200.0 - up * 200.0,
+            center + up * 200.0,
+            0,
+            0,
+        )
+    }
+
+    /// tấm hẹp theo trục y (chỉ phủ `y ∈ [-5, 5]`): tia lệch trên 5 unit theo y sẽ trượt
+    fn narrow_wall_at(x: f32) -> Triangle {
+        Triangle::new(
+            Vec3::new(x, -5.0, -50.0),
+            Vec3::new(x, 5.0, -50.0),
+            Vec3::new(x, 0.0, 50.0),
+            0,
+            0,
+        )
+    }
+
+    fn layers(bvh: &Bvh, bones: &HashMap<Bones, Vec3>, thickness: f32) -> Option<u8> {
+        wall_layers_from_mesh(bvh, Vec3::ZERO, bones, thickness, &mut Vec::new())
     }
 
     #[test]
-    fn gap_from_mesh_returns_the_smallest_gap() {
+    fn wall_layers_counts_one_slab_as_one_layer() {
+        let bvh = mesh_of(vec![wall_at(100.0), wall_at(110.0)]);
+        let bones = bones([Vec3::new(400.0, 0.0, 0.0); 5]);
+
+        assert_eq!(
+            layers(&bvh, &bones, 32.0),
+            Some(1),
+            "mot cum (2 mat cat cach 10) la mot lop"
+        );
+    }
+
+    #[test]
+    fn wall_layers_keeps_a_slab_exactly_at_the_limit_as_one_layer() {
+        let bvh = mesh_of(vec![wall_at(100.0), wall_at(132.0)]);
+        let bones = bones([Vec3::new(400.0, 0.0, 0.0); 5]);
+
+        assert_eq!(
+            layers(&bvh, &bones, 32.0),
+            Some(1),
+            "span dung bang nguong van la mot lop (so sanh la >, khong phai >=)"
+        );
+    }
+
+    #[test]
+    fn wall_layers_counts_two_separated_slabs_as_two() {
+        let bvh = mesh_of(vec![
+            wall_at(100.0),
+            wall_at(110.0),
+            wall_at(300.0),
+            wall_at(310.0),
+        ]);
+        let bones = bones([Vec3::new(400.0, 0.0, 0.0); 5]);
+
+        assert_eq!(
+            layers(&bvh, &bones, 32.0),
+            Some(2),
+            "hai cum tach hoan toan la hai lop"
+        );
+    }
+
+    #[test]
+    fn wall_layers_rejects_a_slab_thicker_than_the_limit() {
+        let bvh = mesh_of(vec![wall_at(100.0), wall_at(200.0)]);
+        let bones = bones([Vec3::new(400.0, 0.0, 0.0); 5]);
+
+        assert_eq!(
+            layers(&bvh, &bones, 32.0),
+            Some(2),
+            "tuong day 100 > 32 nen bi coi la hai lop"
+        );
+    }
+
+    #[test]
+    fn wall_layers_divides_by_incidence() {
+        let s = 3.0f32.sqrt() / 2.0;
+        let normal = Vec3::new(0.5, s, 0.0);
+        let first = Vec3::new(100.0, 0.0, 0.0);
+        // cach vuong goc 24 ⇒ doc theo tia la 48 (chia |cos| = 0.5)
+        let second = first + normal * 24.0;
+        let bvh = mesh_of(vec![tilted_wall(first), tilted_wall(second)]);
+        let bones = bones([Vec3::new(400.0, 0.0, 0.0); 5]);
+
+        assert_eq!(
+            layers(&bvh, &bones, 32.0),
+            Some(1),
+            "do day vuong goc 24 <= 32 du Δt = 48"
+        );
+    }
+
+    #[test]
+    fn wall_layers_takes_the_max_over_bones() {
+        let bvh = mesh_of(vec![
+            wall_at(100.0),
+            wall_at(110.0),
+            narrow_wall_at(300.0),
+            narrow_wall_at(310.0),
+        ]);
         let bones = bones([
-            Vec3::new(300.0, 0.0, 0.0),
-            Vec3::new(180.0, 0.0, 0.0),
-            Vec3::new(1000.0, 0.0, 0.0),
-            Vec3::new(500.0, 0.0, 0.0),
             Vec3::new(400.0, 0.0, 0.0),
+            Vec3::new(400.0, 20.0, 0.0),
+            Vec3::new(400.0, 20.0, 0.0),
+            Vec3::new(400.0, 20.0, 0.0),
+            Vec3::new(400.0, 20.0, 0.0),
         ]);
 
-        let gap = gap_from_mesh(&mesh(), Vec3::ZERO, &bones).expect("ca 5 bone deu bi chan");
-        assert!((gap - 80.0).abs() < 0.01, "phai la gap nho nhat: {gap}");
+        assert_eq!(
+            layers(&bvh, &bones, 32.0),
+            Some(2),
+            "mot bone sau hai lop la ca player hai lop (max, khong phai min)"
+        );
     }
 
     #[test]
-    fn gap_from_mesh_is_none_when_a_checked_bone_is_visible() {
+    fn wall_layers_is_none_when_a_bone_is_visible() {
+        let bvh = mesh_of(vec![wall_at(100.0)]);
         let bones = bones([
             Vec3::new(300.0, 0.0, 0.0),
             Vec3::new(300.0, 0.0, 0.0),
@@ -380,15 +521,38 @@ mod tests {
             Vec3::new(300.0, 0.0, 0.0),
         ]);
 
-        assert_eq!(gap_from_mesh(&mesh(), Vec3::ZERO, &bones), None);
+        assert_eq!(layers(&bvh, &bones, 32.0), None);
     }
 
     #[test]
-    fn gap_from_mesh_is_none_for_empty_bones() {
+    fn wall_layers_is_none_for_empty_bones() {
         assert_eq!(
-            gap_from_mesh(&mesh(), Vec3::ZERO, &HashMap::new()),
+            layers(&mesh(), &HashMap::new(), 32.0),
             None,
             "skeleton rong (bone_data == 0) khong duoc coi la dinh tuong"
         );
+    }
+
+    #[test]
+    fn wall_layers_is_none_when_hits_are_truncated() {
+        let slabs = (0..65)
+            .map(|index| wall_at(100.0 + index as f32))
+            .collect::<Vec<_>>();
+        let bvh = mesh_of(slabs);
+        let bones = bones([Vec3::new(400.0, 0.0, 0.0); 5]);
+
+        assert_eq!(
+            layers(&bvh, &bones, 32.0),
+            None,
+            "65 mat cat vuot tran 64 -> khong xac dinh, khong duoc doan"
+        );
+    }
+
+    fn bones(positions: [Vec3; 5]) -> HashMap<Bones, Vec3> {
+        CHECKED_BONES
+            .iter()
+            .zip(positions)
+            .map(|(&bone, position)| (bone, position))
+            .collect()
     }
 }
