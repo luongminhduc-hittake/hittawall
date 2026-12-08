@@ -1,4 +1,3 @@
-pub mod mouse;
 pub mod process;
 
 pub fn is_omarchy() -> bool {

@@ -1,5 +1,5 @@
 use crate::{
-    config::{Config, aim::KeyMode},
+    config::{Config, key::KeyMode},
     cs2::CS2,
 };
 

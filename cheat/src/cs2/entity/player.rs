@@ -6,22 +6,8 @@ use strum::IntoEnumIterator;
 
 use crate::{
     constants::cs2::MESH_SKELETON_BONE_COUNT,
-    cs2::{
-        CS2,
-        entity::{
-            base_entity::BaseEntity,
-            player_hitbox_data::{hitbox_set_index, read_model_hitboxes},
-            weapon::{WeaponEntity, weapon_from_handle},
-        },
-    },
-    math::{ray_box_distance, ray_capsule_distance, ray_sphere_distance},
+    cs2::{CS2, entity::{base_entity::BaseEntity, weapon::weapon_from_handle}},
 };
-
-#[derive(Clone, Copy, Debug)]
-pub struct PlayerHitboxHit {
-    pub distance: f32,
-    pub group_id: u8,
-}
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct Player {
@@ -165,10 +151,6 @@ impl Player {
             != 0
     }
 
-    pub fn weapon_class(&self, cs2: &CS2) -> WeaponClass {
-        self.weapon(cs2).weapon_class()
-    }
-
     fn weapon_handle(&self, cs2: &CS2) -> Option<i32> {
         let weapon_services: usize = cs2
             .process
@@ -191,78 +173,6 @@ impl Player {
 
         let index = handle as usize & 0xFFF;
         Player::get_client_entity(cs2, index)
-    }
-
-    pub fn weapon_entity(&self, cs2: &CS2) -> Option<WeaponEntity> {
-        self.weapon_address(cs2).map(WeaponEntity::new)
-    }
-
-    pub fn ray_hitbox(&self, cs2: &CS2, origin: Vec3, direction: Vec3) -> Option<PlayerHitboxHit> {
-        let scene_node = self.game_scene_node(cs2);
-        if scene_node == 0 {
-            return None;
-        }
-        let model_state = scene_node + cs2.offsets.game_scene_node.model_state;
-        let model_handle: usize = cs2.process.read(model_state + cs2.offsets.model_data.model);
-        if model_handle == 0 {
-            return None;
-        }
-        let cmodel: usize = cs2.process.read(model_handle);
-        let hitboxes =
-            read_model_hitboxes(&cs2.process, cmodel, hitbox_set_index(cs2, scene_node))?;
-        let skeleton = self.hitbox_skeleton(cs2);
-        hitboxes
-            .iter()
-            .filter_map(|hitbox| {
-                let bone = skeleton.get(hitbox.bone_index)?;
-                let distance = match hitbox.shape {
-                    0 => {
-                        let inverse = bone.matrix.inverse();
-                        let local_origin = inverse.transform_point3(origin);
-                        let local_direction = inverse.transform_vector3(direction);
-                        ray_box_distance(local_origin, local_direction, hitbox.min, hitbox.max)
-                    }
-                    1 => ray_sphere_distance(
-                        origin,
-                        direction,
-                        bone.matrix.transform_point3(hitbox.min),
-                        hitbox.radius,
-                    ),
-                    2 => ray_capsule_distance(
-                        origin,
-                        direction,
-                        bone.matrix.transform_point3(hitbox.min),
-                        bone.matrix.transform_point3(hitbox.max),
-                        hitbox.radius,
-                    ),
-                    _ => None,
-                }?;
-                Some(PlayerHitboxHit {
-                    distance,
-                    group_id: hitbox.group_id,
-                })
-            })
-            .min_by(|a, b| a.distance.total_cmp(&b.distance))
-    }
-
-    fn hitbox_skeleton(&self, cs2: &CS2) -> Vec<BoneTransform> {
-        let scene_node = self.game_scene_node(cs2);
-        if scene_node == 0 {
-            return Vec::new();
-        }
-        let bone_data: usize = cs2.process.read(
-            scene_node
-                + cs2.offsets.game_scene_node.model_state
-                + cs2.offsets.model_state.skeleton_instance,
-        );
-        if bone_data == 0 {
-            return Vec::new();
-        }
-        cs2.process
-            .read_typed_vec::<[f32; 8]>(bone_data, 32, MESH_SKELETON_BONE_COUNT)
-            .into_iter()
-            .map(BoneTransform::from_memory)
-            .collect()
     }
 
     pub fn weapon(&self, cs2: &CS2) -> Weapon {
@@ -387,7 +297,7 @@ impl Player {
         }
 
         let eye_position = local_player.eye_position(cs2);
-        let spotted = self.spotted_mask(cs2) & (1 << cs2.target.local_pawn_index) != 0;
+        let spotted = self.spotted_mask(cs2) & (1 << cs2.local_pawn_index) != 0;
         for bone in &mut skeleton {
             bone.visibility = cs2
                 .bvh
@@ -400,11 +310,6 @@ impl Player {
 
     pub fn shots_fired(&self, cs2: &CS2) -> i32 {
         cs2.process.read(*self.pawn + cs2.offsets.pawn.shots_fired)
-    }
-
-    pub fn fov_multiplier(&self, cs2: &CS2) -> f32 {
-        cs2.process
-            .read(*self.pawn + cs2.offsets.pawn.fov_multiplier)
     }
 
     pub fn spotted_mask(&self, cs2: &CS2) -> i64 {
@@ -432,12 +337,6 @@ impl Player {
         true
     }
 
-    pub fn is_flashed(&self, cs2: &CS2) -> bool {
-        cs2.process
-            .read::<f32>(*self.pawn + cs2.offsets.pawn.flash_duration)
-            > 0.2
-    }
-
     pub fn is_scoped(&self, cs2: &CS2) -> bool {
         cs2.process
             .read::<u8>(*self.pawn + cs2.offsets.pawn.is_scoped)
@@ -456,31 +355,6 @@ impl Player {
 
     pub fn view_angles(&self, cs2: &CS2) -> Vec2 {
         cs2.process.read(*self.pawn + cs2.offsets.pawn.view_angles)
-    }
-
-    pub fn aim_punch(&self, cs2: &CS2) -> Vec2 {
-        let aim_punch_services: usize = cs2
-            .process
-            .read(*self.pawn + cs2.offsets.pawn.aim_punch_services);
-        if aim_punch_services == 0 {
-            return Vec2::ZERO;
-        }
-
-        let length: usize = cs2
-            .process
-            .read(aim_punch_services + cs2.offsets.aim_punch_services.aim_punch_cache);
-        if length < 1 {
-            return Vec2::ZERO;
-        }
-
-        let data_address: usize = cs2
-            .process
-            .read(aim_punch_services + cs2.offsets.aim_punch_services.aim_punch_cache + 0x08);
-        if data_address > usize::MAX - 50000 {
-            return Vec2::ZERO;
-        }
-
-        cs2.process.read(data_address + (length - 1) * 12)
     }
 
     pub fn has_defuser(&self, cs2: &CS2) -> bool {
@@ -566,7 +440,7 @@ impl Player {
             );
         }
 
-        (self.spotted_mask(cs2) & (1 << cs2.target.local_pawn_index)) != 0
+        (self.spotted_mask(cs2) & (1 << cs2.local_pawn_index)) != 0
     }
 
     pub fn visible(&self, cs2: &CS2, local_player: &Player) -> bool {
@@ -581,25 +455,6 @@ impl Player {
         CHECKED_BONES
             .iter()
             .any(|bone| self.bone_visible(cs2, local_player, bone.u64()))
-    }
-
-    pub fn crosshair_entity(&self, cs2: &CS2) -> Option<Self> {
-        let index: i32 = cs2
-            .process
-            .read(*self.pawn + cs2.offsets.pawn.crosshair_entity);
-        if index == -1 {
-            return None;
-        }
-
-        let entity = Player::get_client_entity(cs2, index as usize)?;
-        let player = Player {
-            controller: 0,
-            pawn: BaseEntity::new(entity),
-        };
-        if !player.is_valid(cs2) {
-            return None;
-        }
-        Some(player)
     }
 
     fn is_in_air(&self, cs2: &CS2) -> bool {
@@ -638,30 +493,6 @@ impl Player {
         }
     }
 
-    pub fn no_flash(&self, cs2: &CS2, flash_alpha: f32) {
-        let flash_alpha = flash_alpha.clamp(0.0, 255.0);
-        let current_alpha: f32 = cs2.process.read(*self.pawn + cs2.offsets.pawn.flash_alpha);
-        if current_alpha != flash_alpha {
-            cs2.process
-                .write(*self.pawn + cs2.offsets.pawn.flash_alpha, flash_alpha);
-        }
-    }
-
-    pub fn set_fov(&self, cs2: &CS2, value: u32) {
-        let camera_service = cs2
-            .process
-            .read::<usize>(*self.pawn + cs2.offsets.pawn.camera_services);
-        if camera_service == 0 {
-            return;
-        }
-        let current: u32 = cs2
-            .process
-            .read(camera_service + cs2.offsets.camera_services.fov);
-        if current != 0 && current != value {
-            cs2.process
-                .write(camera_service + cs2.offsets.camera_services.fov, value);
-        }
-    }
 }
 
 impl Deref for Player {

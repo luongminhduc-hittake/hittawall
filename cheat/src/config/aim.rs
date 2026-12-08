@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use shared::{Bones, Weapon};
 use strum::{Display, EnumIter, IntoEnumIterator};
 
-use crate::cs2::key_codes::KeyCode;
+use crate::{config::key::KeyMode, cs2::key_codes::KeyCode};
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -98,12 +98,6 @@ impl Default for RcsConfig {
             strength: Vec2::splat(0.5),
         }
     }
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, EnumIter, Display)]
-pub enum KeyMode {
-    Hold,
-    Toggle,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, EnumIter, Display)]

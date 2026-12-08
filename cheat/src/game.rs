@@ -12,14 +12,12 @@ use crate::{
     cs2::CS2,
     error::{self, AppError},
     message::{GameMessage, GameStatus, UiMessage},
-    os::mouse::{Mouse, check_uinput},
 };
 
 pub struct GameManager {
     channel: Channel<UiMessage, GameMessage>,
     data: Arc<Mutex<Data>>,
     config: Config,
-    mouse: Mouse,
     cs2: CS2,
     memory_failures: u32,
 }
@@ -30,7 +28,6 @@ impl GameManager {
             channel,
             data,
             config: Config::default(),
-            mouse: open_mouse(),
             cs2: CS2::new(),
             memory_failures: 0,
         }
@@ -70,7 +67,7 @@ impl GameManager {
                     self.send_message(UiMessage::Status(GameStatus::Working));
                     previous_status = GameStatus::Working;
                 }
-                self.cs2.run(&self.config, &mut self.mouse);
+                self.cs2.run(&self.config);
                 let mut data = self.data.lock();
                 self.cs2.data(&self.config, &mut data);
             } else {
@@ -105,44 +102,17 @@ impl GameManager {
             AppError::new(
                 "process-memory",
                 "Cannot access the game's memory",
-                "deadlocked will keep retrying.",
+                "hittawall will keep retrying.",
             )
             .details(reason)
-            .fix("Make sure the game and deadlocked run as the same user, and neither runs as root.")
+            .fix("Make sure the game and hittawall run as the same user, and neither runs as root.")
             .fix("Check `cat /proc/sys/kernel/yama/ptrace_scope`. If it is 2 or 3, ptrace is restricted and needs to be relaxed.")
             .fix("If the game runs in a container or sandbox (flatpak, pressure-vessel), run it natively or allow access to /proc.")
-            .fix("Restart the game, then deadlocked."),
+            .fix("Restart the game, then hittawall."),
         );
     }
 
     fn loop_duration(&self) -> Duration {
         Duration::from_millis(10)
-    }
-}
-
-fn open_mouse() -> Mouse {
-    // keep the worker alive so fixing uinput does not require restarting the app
-    loop {
-        let mouse = check_uinput().and_then(|()| {
-            Mouse::open().map_err(|reason| {
-                AppError::new(
-                    "uinput",
-                    "Could not create the virtual mouse",
-                    "deadlocked will keep retrying and starts when uinput is available.",
-                )
-                .details(reason)
-                .fix("Make sure no other program is blocking uinput.")
-                .fix("Check that your user is in the input/uinput group (see setup.sh), then log out and back in.")
-                .fix("Try restarting deadlocked.")
-            })
-        });
-        match mouse {
-            Ok(mouse) => {
-                error::resolve("uinput");
-                return mouse;
-            }
-            Err(error) => error::report(error),
-        }
-        sleep(Duration::from_secs(1));
     }
 }

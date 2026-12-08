@@ -1,31 +1,25 @@
 use std::{path::PathBuf, time::Instant};
 
-use shared::Weapon;
-
 use crate::{
     config::{CONFIG_PATH, application::ApplicationConfig, available_configs},
     error::AppError,
     parser::bvh::Bvh,
     ui::{
         grenades::{Grenade, GrenadeList},
-        gui::{Tab, aimbot::AimbotTab},
+        gui::Tab,
     },
 };
 
 pub struct GuiState {
     pub display_scale: f32,
     pub current_tab: Tab,
-    pub aimbot_tab: AimbotTab,
-    pub aimbot_weapon: Weapon,
 }
 
 impl GuiState {
     pub fn new() -> Self {
         Self {
             display_scale: 1.0,
-            current_tab: Tab::Aimbot,
-            aimbot_tab: AimbotTab::Global,
-            aimbot_weapon: Weapon::AK47,
+            current_tab: Tab::Player,
         }
     }
 }
@@ -33,7 +27,6 @@ impl GuiState {
 pub struct Popups {
     pub text: Option<String>,
     pub debug: bool,
-    pub update: bool,
     pub omarchy: bool,
     pub errors: Vec<AppError>,
 }

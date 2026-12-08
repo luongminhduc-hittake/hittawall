@@ -17,7 +17,6 @@ pub mod inferno;
 pub mod molotov;
 pub mod planted_c4;
 pub mod player;
-pub mod player_hitbox_data;
 pub mod smoke;
 pub mod weapon;
 
@@ -112,7 +111,7 @@ impl CS2 {
                     }
 
                     if player == *local_player {
-                        self.target.local_pawn_index = (handle as u64 & 0x7FFF) - 1;
+                        self.local_pawn_index = (handle as u64 & 0x7FFF) - 1;
                     } else {
                         self.players.push(player);
                     }

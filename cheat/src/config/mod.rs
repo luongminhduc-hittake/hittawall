@@ -7,10 +7,7 @@ use egui::Color32;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    config::{
-        aim::AimConfig, hud::HudConfig, player::PlayerConfig, radar::RadarConfig,
-        r#unsafe::UnsafeConfig,
-    },
+    config::{aim::AimConfig, hud::HudConfig, player::PlayerConfig},
     font::Font,
     ui::color::Colors,
 };
@@ -19,10 +16,9 @@ pub mod aim;
 pub mod application;
 pub mod files;
 pub mod hud;
+pub mod key;
 pub mod player;
-pub mod radar;
 pub mod text;
-pub mod r#unsafe;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -30,8 +26,6 @@ pub struct Config {
     pub aim: AimConfig,
     pub player: PlayerConfig,
     pub hud: HudConfig,
-    pub misc: UnsafeConfig,
-    pub radar: RadarConfig,
     pub accent_color: Color32,
     pub fps: u32,
     pub font: Font,
@@ -43,8 +37,6 @@ impl Default for Config {
             aim: AimConfig::default(),
             player: PlayerConfig::default(),
             hud: HudConfig::default(),
-            misc: UnsafeConfig::default(),
-            radar: RadarConfig::default(),
             accent_color: Colors::BLUE,
             fps: 120,
             font: Font::FiraSans,
@@ -52,7 +44,7 @@ impl Default for Config {
     }
 }
 
-pub const DEFAULT_CONFIG_NAME: &str = "deadlocked.toml";
+pub const DEFAULT_CONFIG_NAME: &str = "hittawall.toml";
 
 pub static BASE_PATH: LazyLock<PathBuf> = LazyLock::new(|| {
     let path = std::env::var_os("XDG_CONFIG_HOME")
@@ -64,7 +56,7 @@ pub static BASE_PATH: LazyLock<PathBuf> = LazyLock::new(|| {
             }
         })
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
-        .map(|base| base.join("deadlocked"))
+        .map(|base| base.join("hittawall"))
         .unwrap_or_else(|| {
             std::env::current_exe()
                 .ok()

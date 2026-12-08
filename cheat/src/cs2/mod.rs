@@ -1,13 +1,10 @@
 use std::time::{Duration, Instant};
 
-use glam::{IVec2, Mat4, Vec2, Vec3};
+use glam::{IVec2, Mat4, Vec2};
 use shared::{Bones, Data, EntityInfo, PlayerData, Weapon, WeaponInfo};
 
 use crate::{
-    config::{
-        Config,
-        aim::{AimbotConfig, KeyMode, RcsConfig, TriggerbotConfig},
-    },
+    config::{Config, key::KeyMode},
     constants::cs2,
     cs2::{
         entity::{
@@ -16,17 +13,12 @@ use crate::{
             player::Player,
             weapon::{weapon_clip_ammo, weapon_reserve_ammo},
         },
-        features::{
-            aimbot::Aimbot, esp_toggle::EspToggle, grenade_align::GrenadeAlign, rcs::Recoil,
-            triggerbot::Triggerbot,
-        },
+        features::esp_toggle::EspToggle,
         input::Input,
         key_codes::KeyCode,
         offsets::Offsets,
-        target::Target,
     },
-    math::{angles_from_vector, vec2_clamp},
-    os::{mouse::Mouse, process::Process},
+    os::process::Process,
     parser::{bvh::Bvh, load_map, read_map, save_map},
     ui::grenades::GrenadeList,
 };
@@ -39,7 +31,6 @@ mod input;
 pub mod key_codes;
 mod offsets;
 mod schema;
-mod target;
 
 pub struct CS2 {
     is_valid: bool,
@@ -49,15 +40,11 @@ pub struct CS2 {
     input: Input,
     bvh: Option<Bvh>,
     current_bvh: String,
-    target: Target,
+    local_pawn_index: u64,
     players: Vec<Player>,
     dead_players: Vec<Player>,
     entities: Vec<Entity>,
-    recoil: Recoil,
-    aim: Aimbot,
-    trigger: Triggerbot,
     esp: EspToggle,
-    grenade_align: GrenadeAlign,
     grenades: GrenadeList,
     weapon: Weapon,
     planted_c4: Option<PlantedC4>,
@@ -102,7 +89,7 @@ impl CS2 {
         self.is_valid = true;
     }
 
-    pub fn run(&mut self, config: &Config, mouse: &mut Mouse) {
+    pub fn run(&mut self, config: &Config) {
         if !self.process.is_valid() {
             self.is_valid = false;
             utils::debug!("process is no longer valid");
@@ -117,34 +104,7 @@ impl CS2 {
             self.last_cache = Instant::now();
         }
 
-        for entity in &self.entities {
-            if let Entity::Smoke(smoke) = entity {
-                if config.misc.no_smoke {
-                    smoke.disable(self);
-                }
-
-                if config.misc.change_smoke_color {
-                    smoke.color(self, &config.misc.smoke_color);
-                }
-            }
-        }
-
-        self.no_flash(config);
-        self.fov_changer(config);
-
         self.esp_toggle(config);
-
-        self.triggerbot(config, mouse);
-
-        self.triggerbot_shoot(mouse);
-
-        self.find_target(config);
-
-        if !self.aimbot(config, mouse) {
-            self.rcs(config, mouse);
-        }
-
-        self.grenade_align(config, mouse);
     }
 
     pub fn data(&mut self, config: &Config, data: &mut Data) {
@@ -314,17 +274,6 @@ impl CS2 {
         data.map_name = self.current_map();
         data.map_build_date = self.process.read_string(self.offsets.direct.build_date);
         data.bvh_available = self.bvh.is_some() && self.current_bvh == data.map_name;
-        data.aimbot_active = if self.aimbot_config(config).mode == KeyMode::Toggle {
-            self.aim.active
-        } else {
-            false
-        };
-        data.triggerbot_active = if self.triggerbot_config(config).mode == KeyMode::Toggle {
-            self.trigger.active
-        } else {
-            false
-        };
-        data.grenade_align_active = self.input.is_key_pressed(config.aim.grenade_align.hotkey);
         data.esp_active = self.esp_enabled(config);
 
         data.view_matrix = self.process.read::<Mat4>(self.offsets.direct.view_matrix);
@@ -350,15 +299,11 @@ impl CS2 {
             input: Input::new(),
             bvh: None,
             current_bvh: String::new(),
-            target: Target::default(),
+            local_pawn_index: 0,
             players: Vec::with_capacity(64),
             dead_players: Vec::with_capacity(12),
             entities: Vec::with_capacity(128),
-            recoil: Recoil::default(),
-            aim: Aimbot::default(),
-            trigger: Triggerbot::default(),
             esp: EspToggle::default(),
-            grenade_align: GrenadeAlign::default(),
             grenades: GrenadeList::default(),
             weapon: Weapon::default(),
             planted_c4: None,
@@ -387,52 +332,10 @@ impl CS2 {
         *previous = Some(current);
     }
 
-    fn aimbot_config<'a>(&self, config: &'a Config) -> &'a AimbotConfig {
-        if let Some(weapon_config) = config.aim.weapons.get(&self.weapon)
-            && weapon_config.aimbot.enable_override
-        {
-            return &weapon_config.aimbot;
-        }
-        &config.aim.global.aimbot
-    }
-
-    fn rcs_config<'a>(&self, config: &'a Config) -> &'a RcsConfig {
-        if let Some(weapon_config) = config.aim.weapons.get(&self.weapon)
-            && weapon_config.rcs.enable_override
-        {
-            return &weapon_config.rcs;
-        }
-        &config.aim.global.rcs
-    }
-
-    fn triggerbot_config<'a>(&self, config: &'a Config) -> &'a TriggerbotConfig {
-        if let Some(weapon_config) = config.aim.weapons.get(&self.weapon)
-            && weapon_config.triggerbot.enable_override
-        {
-            return &weapon_config.triggerbot;
-        }
-        &config.aim.global.triggerbot
-    }
-
-    fn angle_to_target(&self, local_player: &Player, position: &Vec3, aim_punch: &Vec2) -> Vec2 {
-        let eye_position = local_player.eye_position(self);
-        let forward = (position - eye_position).normalize();
-
-        let mut angles = angles_from_vector(&forward) - aim_punch;
-        vec2_clamp(&mut angles);
-
-        angles
-    }
-
     fn entity_has_owner(&self, entity: usize) -> bool {
         self.process
             .read::<i32>(entity + self.offsets.entity.owner_entity)
             != -1
-    }
-
-    // convars
-    fn get_sensitivity(&self) -> f32 {
-        self.process.read(self.offsets.convar.sensitivity + 0x58)
     }
 
     fn is_ffa(&self) -> bool {
@@ -448,14 +351,6 @@ impl CS2 {
         let global_vars: usize = self.process.read(self.offsets.direct.global_vars);
         self.process
             .read_string(self.process.read(global_vars + 0x198))
-    }
-
-    fn distance_scale(&self, distance: f32) -> f32 {
-        if distance > 500.0 {
-            1.0
-        } else {
-            5.0 - (distance / 125.0)
-        }
     }
 
     fn check_bvh(&mut self) {

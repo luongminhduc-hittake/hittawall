@@ -2,7 +2,7 @@ use egui::{Color32, Painter, Pos2, Stroke, pos2, vec2};
 use shared::{Data, Weapon, WeaponClass};
 
 use crate::{
-    config::aim::{AimbotConfig, KeyMode},
+    config::{aim::AimbotConfig, key::KeyMode},
     config::text::TextPosition,
     math::world_to_screen,
     ui::app::AppState,
@@ -211,11 +211,7 @@ impl AppState {
     }
 
     fn get_current_fov(&self) -> f32 {
-        (if self.config.misc.fov_changer {
-            self.config.misc.desired_fov
-        } else {
-            crate::constants::cs2::DEFAULT_FOV
-        }) as f32
+        crate::constants::cs2::DEFAULT_FOV as f32
     }
 
     fn calculate_fov_radius(&self, data: &Data, target_fov: f32) -> f32 {
