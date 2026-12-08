@@ -4,21 +4,16 @@ use egui::{Align, Ui};
 use shared::Data;
 
 use crate::{
-    config::{aim::WeaponConfig, write_config},
-    message::{GameMessage, GameStatus, RadarMessage},
+    config::write_config,
+    message::{GameMessage, GameStatus},
     ui::{
         app::{App, AppState},
         color::Colors,
-        gui::{
-            aimbot::AimbotTab,
-            helpers::{open_url, text_settings_popup},
-        },
+        gui::helpers::{open_url, text_settings_popup},
         window_context::WindowContext,
     },
-    update::UpdateStatus,
 };
 
-pub mod aimbot;
 mod application;
 mod config;
 mod grenade;
@@ -26,18 +21,13 @@ mod helpers;
 mod hitmarker;
 mod hud;
 mod player;
-mod radar;
-mod r#unsafe;
 
 #[derive(PartialEq)]
 pub enum Tab {
-    Aimbot,
     Player,
     Hud,
     Hitmarker,
     Grenades,
-    Unsafe,
-    Radar,
     Config,
     Application,
 }
@@ -60,20 +50,6 @@ impl AppState {
         }
     }
 
-    pub fn send_config_radar(&self) {
-        self.send_message_radar(RadarMessage::Config {
-            config: self.config.radar.clone(),
-            uuid: self.config_files.app_config.radar_uuid,
-        });
-        self.save();
-    }
-
-    pub fn send_message_radar(&self, message: RadarMessage) {
-        if self.channel_radar.send(message).is_err() {
-            std::process::exit(1);
-        }
-    }
-
     fn save(&self) {
         write_config(&self.config, &self.config_files.current);
     }
@@ -83,13 +59,11 @@ impl AppState {
         egui::Panel::left("sidebar")
             .resizable(false)
             .show(ui, |ui| {
-                ui.selectable_value(&mut self.gui_state.current_tab, Tab::Aimbot, "Aimbot");
                 ui.selectable_value(&mut self.gui_state.current_tab, Tab::Player, "Player");
                 ui.selectable_value(&mut self.gui_state.current_tab, Tab::Hud, "Hud");
                 ui.selectable_value(&mut self.gui_state.current_tab, Tab::Hitmarker, "Hitmarker");
                 ui.selectable_value(&mut self.gui_state.current_tab, Tab::Grenades, "Grenades");
-                ui.selectable_value(&mut self.gui_state.current_tab, Tab::Unsafe, "Unsafe");
-                ui.selectable_value(&mut self.gui_state.current_tab, Tab::Radar, "Radar");
+
                 ui.selectable_value(&mut self.gui_state.current_tab, Tab::Config, "Config");
                 ui.selectable_value(
                     &mut self.gui_state.current_tab,
@@ -99,10 +73,6 @@ impl AppState {
 
                 ui.with_layout(egui::Layout::bottom_up(Align::Min), |ui| {
                     ui.label(concat!("v", env!("CARGO_PKG_VERSION")));
-
-                    if ui.button("Report Issue").clicked() {
-                        open_url("https://github.com/avitran0/deadlocked/issues");
-                    }
 
                     ui.label(egui::RichText::new(format!("{}", self.game_status)).color(
                         match self.game_status {
@@ -123,13 +93,11 @@ impl AppState {
             });
 
         egui::CentralPanel::default().show(ui, |ui| match self.gui_state.current_tab {
-            Tab::Aimbot => self.aimbot_settings(ui),
             Tab::Player => self.player_settings(ui),
             Tab::Hud => self.hud_settings(ui),
             Tab::Hitmarker => self.hitmarker_settings(ui),
             Tab::Grenades => self.grenade_settings(ui),
-            Tab::Unsafe => self.unsafe_settings(ui),
-            Tab::Radar => self.radar_settings(ui),
+
             Tab::Config => self.config_settings(ui),
             Tab::Application => self.application_settings(ui),
         });
@@ -137,38 +105,6 @@ impl AppState {
         self.render_text_popups(ui);
 
         self.render_error_popup(ui);
-
-        if self.popups.update {
-            let mut close = false;
-            egui::Window::new("Update Available")
-                .id(egui::Id::unique("update_popup"))
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-                .show(ui.ctx(), |ui| {
-                    if let UpdateStatus::Available { version, url } = &self.update_status {
-                        ui.label(
-                            egui::RichText::new(format!("Update {version} available!"))
-                                .color(Colors::YELLOW)
-                                .size(18.0),
-                        );
-                        ui.separator();
-                        ui.label("A new version of deadlocked is ready to download.");
-                        ui.add_space(8.0);
-                        ui.horizontal(|ui| {
-                            if ui.button("Download").clicked() {
-                                open_url(url);
-                            }
-                            if ui.button("Dismiss").clicked() {
-                                close = true;
-                            }
-                        });
-                    }
-                });
-            if close {
-                self.popups.update = false;
-            }
-        }
 
         if self.popups.debug {
             let mut close = false;
@@ -229,18 +165,6 @@ impl AppState {
             if close {
                 self.popups.omarchy = false;
             }
-        }
-    }
-
-    fn weapon_config(&mut self) -> &mut WeaponConfig {
-        if self.gui_state.aimbot_tab == AimbotTab::Weapon {
-            self.config
-                .aim
-                .weapons
-                .get_mut(&self.gui_state.aimbot_weapon)
-                .unwrap()
-        } else {
-            &mut self.config.aim.global
         }
     }
 

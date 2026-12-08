@@ -1,12 +1,8 @@
 use std::{fmt::Display, time::Duration};
 
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
-use crate::{
-    config::{Config, radar::RadarConfig},
-    ui::grenades::GrenadeList,
-};
+use crate::{config::Config, ui::grenades::GrenadeList};
 
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 pub enum GameStatus {
@@ -33,17 +29,4 @@ pub enum GameMessage {
 pub enum UiMessage {
     Status(GameStatus),
     FrameTime(Duration),
-}
-
-#[derive(Clone)]
-pub enum RadarMessage {
-    Config { config: RadarConfig, uuid: Uuid },
-}
-
-#[derive(Clone)]
-pub enum RadarStatus {
-    Connected,
-    FailedToConnect,
-    Disconnected,
-    Disabled,
 }

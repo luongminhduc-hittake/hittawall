@@ -21,7 +21,7 @@ use crate::{
         parse_config, write_config,
     },
     error::{self, ErrorEvent},
-    message::{GameMessage, GameStatus, RadarMessage, RadarStatus, UiMessage},
+    message::{GameMessage, GameStatus, UiMessage},
     os::is_omarchy,
     ui::{
         grenades::{Grenade, read_grenades},
@@ -31,18 +31,13 @@ use crate::{
         trail::Trail,
         window_context::WindowContext,
     },
-    update,
-    update::UpdateStatus,
 };
 
 pub struct AppState {
     pub channel_game: Channel<GameMessage, UiMessage>,
-    pub channel_radar: Channel<RadarMessage, RadarStatus>,
     pub data: Arc<Mutex<Data>>,
 
     pub game_status: GameStatus,
-    pub radar_status: RadarStatus,
-    pub update_status: UpdateStatus,
     pub frame_times: VecDeque<Duration>,
 
     pub config: Config,
@@ -84,7 +79,6 @@ impl DerefMut for App {
 impl AppState {
     pub fn new(
         channel_game: Channel<GameMessage, UiMessage>,
-        channel_radar: Channel<RadarMessage, RadarStatus>,
         data: Arc<Mutex<Data>>,
     ) -> Self {
         let mut app_config = read_app_config();
@@ -105,20 +99,14 @@ impl AppState {
         let grenades = read_grenades();
         write_app_config(&config_files.app_config);
 
-        let update_status = update::check();
-        let update_popup = matches!(update_status, UpdateStatus::Available { .. });
-
         let overlay_enabled = config_files.app_config.overlay_enabled
             && !std::env::args().any(|arg| arg == "--no-overlay");
 
         let hitmarker = HitmarkerState::new(&config.hud.hitmarker);
         Self {
             channel_game,
-            channel_radar,
             data,
             game_status: GameStatus::NotStarted,
-            radar_status: RadarStatus::Disabled,
-            update_status,
             frame_times: VecDeque::with_capacity(500),
             config,
             config_files,
@@ -126,7 +114,6 @@ impl AppState {
             popups: Popups {
                 text: None,
                 debug: cfg!(debug_assertions),
-                update: update_popup,
                 omarchy: is_omarchy(),
                 errors: Vec::new(),
             },
@@ -149,10 +136,9 @@ impl AppState {
 impl App {
     pub fn new(
         channel_game: Channel<GameMessage, UiMessage>,
-        channel_radar: Channel<RadarMessage, RadarStatus>,
         data: Arc<Mutex<Data>>,
     ) -> Self {
-        let state = AppState::new(channel_game, channel_radar, data);
+        let state = AppState::new(channel_game, data);
         let ret = Self {
             gui: None,
             overlay: None,
@@ -160,7 +146,6 @@ impl App {
             state,
         };
         ret.send_config_game();
-        ret.send_config_radar();
         ret.send_grenades_game();
         ret
     }
@@ -280,9 +265,6 @@ impl App {
                     self.state.frame_times.push_back(time);
                 }
             }
-        }
-        while let Ok(message) = self.state.channel_radar.try_receive() {
-            self.state.radar_status = message;
         }
     }
 }

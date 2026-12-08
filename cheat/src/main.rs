@@ -20,9 +20,7 @@ mod math;
 mod message;
 mod os;
 mod parser;
-mod radar;
 mod ui;
-mod update;
 
 #[cfg(not(target_os = "linux"))]
 compile_error!("only linux is supported.");
@@ -32,7 +30,7 @@ fn main() {
     utils::log::init_ext(
         LoggerOptions::default()
             .level(if debug { Level::Debug } else { Level::Info })
-            .file(BASE_PATH.join("deadlocked.log"))
+            .file(BASE_PATH.join("hittawall.log"))
             .truncate(true),
     )
     .expect("failed to initialize logger");
@@ -43,17 +41,11 @@ fn main() {
     }
 
     let (channel_gui_game, channel_game) = Channel::new();
-    let (channel_gui_radar, channel_radar) = Channel::new();
     let data = Arc::new(Mutex::new(Data::default()));
     let data_game = data.clone();
-    let data_radar = data.clone();
 
     std::thread::spawn(move || {
         game::GameManager::new(channel_game, data_game).run();
-    });
-
-    std::thread::spawn(move || {
-        radar::Radar::new(channel_radar, data_radar).run();
     });
 
     let event_loop = match winit::event_loop::EventLoop::builder().with_x11().build() {
@@ -64,6 +56,6 @@ fn main() {
         }
     };
     event_loop.set_control_flow(winit::event_loop::ControlFlow::Poll);
-    let mut app = App::new(channel_gui_game, channel_gui_radar, data);
+    let mut app = App::new(channel_gui_game, data);
     event_loop.run_app(&mut app).unwrap();
 }
