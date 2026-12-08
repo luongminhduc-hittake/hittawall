@@ -4,3 +4,5 @@
 
 /target
 /package
+/build*.log
+/reports

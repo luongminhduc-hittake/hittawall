@@ -22,7 +22,6 @@ use crate::{
     },
     error::{self, ErrorEvent},
     message::{GameMessage, GameStatus, UiMessage},
-    os::is_omarchy,
     ui::{
         state::{ConfigFiles, GuiState, Popups},
         window_context::WindowContext,
@@ -97,7 +96,6 @@ impl AppState {
             gui_state: GuiState::new(),
             popups: Popups {
                 debug: cfg!(debug_assertions),
-                omarchy: is_omarchy(),
                 errors: Vec::new(),
             },
             overlay_enabled,

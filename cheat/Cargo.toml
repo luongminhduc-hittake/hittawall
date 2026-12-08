@@ -1,7 +1,8 @@
 [package]
 name = "hittawall"
-version = "1.4.1"
+version = "0.1.0"
 edition = "2024"
+authors = ["hittake"]
 license = "GPL-3.0-only"
 
 [dependencies]

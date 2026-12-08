@@ -22,7 +22,6 @@ impl GuiState {
 
 pub struct Popups {
     pub debug: bool,
-    pub omarchy: bool,
     pub errors: Vec<AppError>,
 }
 

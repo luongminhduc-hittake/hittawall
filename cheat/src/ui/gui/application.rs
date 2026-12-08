@@ -11,7 +11,7 @@ impl AppState {
     pub fn application_settings(&mut self, ui: &mut Ui) {
         ui.vertical_centered(|ui| {
             ui.heading("hittawall");
-            ui.label("author: avitrano");
+            ui.label("author: hittake");
             ui.label(format!("Version: v{VERSION}"));
 
             ui.separator();
