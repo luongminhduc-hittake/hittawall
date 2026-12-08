@@ -161,25 +161,6 @@ impl Process {
         result
     }
 
-    #[cfg(feature = "read-only")]
-    pub fn write<T: Pod>(&self, _address: usize, _value: T) {}
-
-    #[cfg(not(feature = "read-only"))]
-    pub fn write<T: Pod>(&self, address: usize, value: T) {
-        let mut buffer = bytemuck::bytes_of(&value).to_vec();
-
-        let local_iov = iovec {
-            iov_base: buffer.as_mut_ptr() as *mut libc::c_void,
-            iov_len: buffer.len(),
-        };
-        let remote_iov = iovec {
-            iov_base: address as *mut libc::c_void,
-            iov_len: buffer.len(),
-        };
-
-        unsafe { nix::libc::process_vm_writev(self.pid, &local_iov, 1, &remote_iov, 1, 0) };
-    }
-
     pub fn read_string(&self, address: usize) -> String {
         let max_len = 1024;
         let chunk = self.read_vec(address, max_len);
