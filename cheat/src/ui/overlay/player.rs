@@ -15,20 +15,40 @@ impl AppState {
             VisibilityMode::InvisibleOnly if player.visible => {
                 return;
             }
+            VisibilityMode::BehindWall
+                if !self
+                    .config
+                    .player
+                    .behind_wall_shown(player.visible, player.wall_gap) =>
+            {
+                return;
+            }
             _ => {}
         }
 
         let sound_alpha = Some(1.0);
 
+        if self.config.player.visibility == VisibilityMode::BehindWall {
+            self.player_box(painter, player, data, sound_alpha, false);
+            return;
+        }
+
         let visible_only = self.config.player.visibility == VisibilityMode::VisibleOnly;
         if !visible_only || player.visible {
-            self.player_box(painter, player, data, sound_alpha);
+            self.player_box(painter, player, data, sound_alpha, true);
             self.player_tracers(painter, player, data, sound_alpha);
         }
         self.skeleton(painter, player, data, sound_alpha);
     }
 
-    fn player_box(&self, painter: &Painter, player: &PlayerData, data: &Data, alpha: Option<f32>) {
+    fn player_box(
+        &self,
+        painter: &Painter,
+        player: &PlayerData,
+        data: &Data,
+        alpha: Option<f32>,
+        bars: bool,
+    ) {
         let alpha = match alpha {
             Some(alpha) => alpha.clamp(0.0, 1.0),
             None => 1.0,
@@ -94,7 +114,7 @@ impl AppState {
                     Stroke::new(line_width, Self::alpha(color, alpha)),
                 );
             };
-            if self.config.player.health_bar {
+            if bars && self.config.player.health_bar {
                 draw_bar(
                     offset,
                     player.health.max(0) as f32 / player.max_health.max(1) as f32,
@@ -102,7 +122,7 @@ impl AppState {
                 );
                 offset += outward * line_width * 2.0;
             }
-            if self.config.player.armor_bar && player.armor > 0 {
+            if bars && self.config.player.armor_bar && player.armor > 0 {
                 draw_bar(offset, player.armor as f32 / 100.0, Color32::BLUE);
             }
         }

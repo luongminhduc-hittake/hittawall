@@ -297,6 +297,21 @@ impl Bvh {
             .is_none_or(|root| !self.segment_intersect_node(root, start, direction, distance))
     }
 
+    /// distance to the nearest wall on the segment, in world units
+    pub fn first_hit_distance(&self, start: Vec3, end: Vec3) -> Option<f32> {
+        let ray = end - start;
+        let distance = ray.length();
+        if !distance.is_finite() || distance <= f32::EPSILON {
+            return None;
+        }
+        let direction = ray / distance;
+        let mut best = None;
+        if let Some(root) = self.root {
+            self.segment_nearest_hit(root, start, direction, distance, &mut best);
+        }
+        best
+    }
+
     fn segment_intersect_node(
         &self,
         node_idx: usize,
@@ -323,6 +338,40 @@ impl Bvh {
             BvhNode::Branch { left, right, .. } => {
                 self.segment_intersect_node(*left, origin, direction, max_t)
                     || self.segment_intersect_node(*right, origin, direction, max_t)
+            }
+        }
+    }
+
+    fn segment_nearest_hit(
+        &self,
+        node_idx: usize,
+        origin: Vec3,
+        direction: Vec3,
+        max_t: f32,
+        best: &mut Option<f32>,
+    ) {
+        let node = &self.nodes[node_idx];
+        if !node
+            .aabb()
+            .ray_intersect(origin, direction, best.unwrap_or(max_t))
+        {
+            return;
+        }
+        match node {
+            BvhNode::Leaf { primitives, .. } => {
+                for &idx in primitives {
+                    if let Some((t, _, _)) = self.triangles[idx].ray_intersect(origin, direction)
+                        && t >= 0.0
+                        && t <= max_t
+                        && best.is_none_or(|current| t < current)
+                    {
+                        *best = Some(t);
+                    }
+                }
+            }
+            BvhNode::Branch { left, right, .. } => {
+                self.segment_nearest_hit(*left, origin, direction, max_t, best);
+                self.segment_nearest_hit(*right, origin, direction, max_t, best);
             }
         }
     }
@@ -415,5 +464,113 @@ impl BvhNode {
             BvhNode::Branch { aabb, .. } => aabb,
             BvhNode::Leaf { aabb, .. } => aabb,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use glam::Vec3;
+
+    use super::{Bvh, Triangle};
+
+    fn wall(x: f32) -> Triangle {
+        Triangle::new(
+            Vec3::new(x, -50.0, -50.0),
+            Vec3::new(x, 50.0, -50.0),
+            Vec3::new(x, 0.0, 50.0),
+            0,
+            0,
+        )
+    }
+
+    fn bvh_of(triangles: Vec<Triangle>) -> Bvh {
+        let mut bvh = Bvh::new();
+        bvh.set(triangles, Vec::new());
+        bvh.build();
+        bvh
+    }
+
+    #[test]
+    fn first_hit_distance_is_the_nearest_wall() {
+        let bvh = bvh_of(vec![wall(300.0), wall(100.0)]);
+        let hit = bvh.first_hit_distance(Vec3::ZERO, Vec3::new(400.0, 0.0, 0.0));
+        assert!((hit.expect("phai co vat can") - 100.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn first_hit_distance_is_none_without_obstacle() {
+        let bvh = bvh_of(vec![wall(500.0)]);
+        assert_eq!(
+            bvh.first_hit_distance(Vec3::ZERO, Vec3::new(400.0, 0.0, 0.0)),
+            None
+        );
+    }
+
+    #[test]
+    fn first_hit_distance_agrees_with_line_of_sight() {
+        let bvh = bvh_of(vec![wall(100.0)]);
+        let end = Vec3::new(400.0, 0.0, 0.0);
+        assert!(!bvh.has_line_of_sight(Vec3::ZERO, end));
+        assert!((bvh.first_hit_distance(Vec3::ZERO, end).unwrap() - 100.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn first_hit_distance_is_none_for_degenerate_segment() {
+        let bvh = bvh_of(vec![wall(100.0)]);
+        assert_eq!(bvh.first_hit_distance(Vec3::ZERO, Vec3::ZERO), None);
+    }
+
+    #[test]
+    fn first_hit_distance_is_none_for_nan_coordinates() {
+        let bvh = bvh_of(vec![wall(100.0)]);
+        let nan = Vec3::new(f32::NAN, 0.0, 0.0);
+        let end = Vec3::new(400.0, 0.0, 0.0);
+        assert_eq!(bvh.first_hit_distance(Vec3::ZERO, nan), None);
+        assert_eq!(bvh.first_hit_distance(nan, end), None);
+    }
+
+    #[test]
+    fn first_hit_distance_ignores_walls_behind_the_target() {
+        let bvh = bvh_of(vec![wall(500.0)]);
+        let end = Vec3::new(400.0, 0.0, 0.0);
+        assert!(bvh.has_line_of_sight(Vec3::ZERO, end));
+        assert_eq!(bvh.first_hit_distance(Vec3::ZERO, end), None);
+    }
+
+    /// tam giác chéo như "góc tường gần bone": AABB (x 200..1000, y/z cách gốc ±50)
+    /// nên lọt qua tầng prune, nhưng mặt phẳng tam giác cắt trục x ở t = 600 > 400
+    fn slanted_wall() -> Triangle {
+        Triangle::new(
+            Vec3::new(1000.0, -50.0, -50.0),
+            Vec3::new(1000.0, 50.0, -50.0),
+            Vec3::new(200.0, 0.0, 50.0),
+            0,
+            0,
+        )
+    }
+
+    #[test]
+    fn first_hit_distance_ignores_a_slanted_hit_past_the_target() {
+        let end = Vec3::new(400.0, 0.0, 0.0);
+        let direction = Vec3::new(1.0, 0.0, 0.0);
+        let triangle = slanted_wall();
+
+        // tầng AABB cho qua: đây là điều làm test này khác `ignores_walls_behind_the_target`
+        assert!(
+            triangle.aabb().ray_intersect(Vec3::ZERO, direction, 400.0),
+            "AABB cua tam giac phai giao doan, neu khong test nay vo nghia"
+        );
+        let hit = triangle
+            .ray_intersect(Vec3::ZERO, direction)
+            .expect("tam giac phai bi cat");
+        assert!(
+            (hit.0 - 600.0).abs() < 0.01,
+            "diem cat that phai nam sau max_t = 400: {}",
+            hit.0
+        );
+
+        let bvh = bvh_of(vec![triangle]);
+        assert!(bvh.has_line_of_sight(Vec3::ZERO, end));
+        assert_eq!(bvh.first_hit_distance(Vec3::ZERO, end), None);
     }
 }

@@ -7,7 +7,30 @@ use strum::IntoEnumIterator;
 use crate::{
     constants::cs2::MESH_SKELETON_BONE_COUNT,
     cs2::{CS2, entity::base_entity::BaseEntity},
+    parser::bvh::Bvh,
 };
+
+const CHECKED_BONES: [Bones; 5] = [
+    Bones::Head,
+    Bones::LeftFoot,
+    Bones::RightFoot,
+    Bones::LeftHand,
+    Bones::RightHand,
+];
+
+/// smallest wall-to-bone gap over `CHECKED_BONES`; `None` when any checked bone is
+/// visible, missing from `bones`, or the mesh has nothing to hit
+fn gap_from_mesh(bvh: &Bvh, eye: Vec3, bones: &HashMap<Bones, Vec3>) -> Option<f32> {
+    let mut smallest: Option<f32> = None;
+    for bone in CHECKED_BONES {
+        let position = *bones.get(&bone)?;
+        let distance = eye.distance(position);
+        let hit = bvh.first_hit_distance(eye, position)?;
+        let gap = (distance - hit).max(0.0);
+        smallest = Some(smallest.map_or(gap, |current| current.min(gap)));
+    }
+    smallest
+}
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct Player {
@@ -270,17 +293,21 @@ impl Player {
     }
 
     pub fn visible(&self, cs2: &CS2, local_player: &Player) -> bool {
-        const CHECKED_BONES: [Bones; 5] = [
-            Bones::Head,
-            Bones::LeftFoot,
-            Bones::RightFoot,
-            Bones::LeftHand,
-            Bones::RightHand,
-        ];
-
         CHECKED_BONES
             .iter()
             .any(|bone| self.bone_visible(cs2, local_player, bone.u64()))
+    }
+
+    /// `Some(gap)` only when every `CHECKED_BONES` bone is obstructed.
+    /// `None` when a bone is visible, the map mesh is missing, or bones could not be read.
+    pub fn wall_gap(
+        &self,
+        cs2: &CS2,
+        local_player: &Player,
+        bones: &HashMap<Bones, Vec3>,
+    ) -> Option<f32> {
+        let bvh = cs2.bvh.as_ref()?;
+        gap_from_mesh(bvh, local_player.eye_position(cs2), bones)
     }
 }
 
@@ -289,5 +316,79 @@ impl Deref for Player {
 
     fn deref(&self) -> &Self::Target {
         &self.pawn
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use glam::Vec3;
+    use shared::Bones;
+
+    use super::{CHECKED_BONES, gap_from_mesh};
+    use crate::parser::bvh::{Bvh, Triangle};
+
+    /// tấm tường ở mặt phẳng `x`, đủ rộng để mọi tia gần trục x đều trúng
+    fn wall_at(x: f32) -> Triangle {
+        Triangle::new(
+            Vec3::new(x, -50.0, -50.0),
+            Vec3::new(x, 50.0, -50.0),
+            Vec3::new(x, 0.0, 50.0),
+            0,
+            0,
+        )
+    }
+
+    fn mesh() -> Bvh {
+        let mut bvh = Bvh::new();
+        bvh.set(vec![wall_at(100.0)], Vec::new());
+        bvh.build();
+        bvh
+    }
+
+    fn bones(positions: [Vec3; 5]) -> HashMap<Bones, Vec3> {
+        CHECKED_BONES
+            .iter()
+            .zip(positions)
+            .map(|(&bone, position)| (bone, position))
+            .collect()
+    }
+
+    #[test]
+    fn gap_from_mesh_returns_the_smallest_gap() {
+        let bones = bones([
+            Vec3::new(300.0, 0.0, 0.0),
+            Vec3::new(180.0, 0.0, 0.0),
+            Vec3::new(1000.0, 0.0, 0.0),
+            Vec3::new(500.0, 0.0, 0.0),
+            Vec3::new(400.0, 0.0, 0.0),
+        ]);
+
+        let gap = gap_from_mesh(&mesh(), Vec3::ZERO, &bones).expect("ca 5 bone deu bi chan");
+        assert!((gap - 80.0).abs() < 0.01, "phai la gap nho nhat: {gap}");
+    }
+
+    #[test]
+    fn gap_from_mesh_is_none_when_a_checked_bone_is_visible() {
+        let bones = bones([
+            Vec3::new(300.0, 0.0, 0.0),
+            Vec3::new(300.0, 0.0, 0.0),
+            // tia nay ra ngoai tam tuong (truot khoi z = 50) -> khong bi chan
+            Vec3::new(300.0, 0.0, 300.0),
+            Vec3::new(300.0, 0.0, 0.0),
+            Vec3::new(300.0, 0.0, 0.0),
+        ]);
+
+        assert_eq!(gap_from_mesh(&mesh(), Vec3::ZERO, &bones), None);
+    }
+
+    #[test]
+    fn gap_from_mesh_is_none_for_empty_bones() {
+        assert_eq!(
+            gap_from_mesh(&mesh(), Vec3::ZERO, &HashMap::new()),
+            None,
+            "skeleton rong (bone_data == 0) khong duoc coi la dinh tuong"
+        );
     }
 }

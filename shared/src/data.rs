@@ -48,6 +48,8 @@ pub struct PlayerData {
     pub skeleton: Vec<BoneTransform>,
     #[serde(skip)]
     pub visible: bool,
+    /// gap between the wall and the nearest checked bone, `f32::INFINITY` when unknown
+    pub wall_gap: f32,
     #[serde(skip)]
     pub collision_mins: Vec3,
     #[serde(skip)]

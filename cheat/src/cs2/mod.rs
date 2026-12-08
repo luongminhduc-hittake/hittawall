@@ -4,7 +4,7 @@ use glam::{IVec2, Mat4, Vec2};
 use shared::{Bones, Data, PlayerData};
 
 use crate::{
-    config::{Config, key::KeyMode},
+    config::{Config, key::KeyMode, player::VisibilityMode},
     constants::cs2,
     cs2::{
         entity::player::Player, features::esp_toggle::EspToggle, input::Input, key_codes::KeyCode,
@@ -123,6 +123,7 @@ impl CS2 {
         let active_pawn = observer.pawn;
 
         let max_distance = config.player.max_distance;
+        let behind_wall = config.player.visibility == VisibilityMode::BehindWall;
         let observer_position = observer.position(self);
 
         for player in &self.players {
@@ -139,6 +140,11 @@ impl CS2 {
             }
 
             let (bones, skeleton) = player.skeleton_and_bones_with_visibility(self, observer);
+            let wall_gap = if behind_wall {
+                player.wall_gap(self, observer, &bones)
+            } else {
+                None
+            };
             let player_data = PlayerData {
                 steam_id: player.steam_id(self),
                 money: player.money(self),
@@ -150,7 +156,12 @@ impl CS2 {
                 head: player.bone_position(self, Bones::Head.u64()),
                 bones,
                 skeleton,
-                visible: player.visible(self, observer),
+                wall_gap: wall_gap.unwrap_or(f32::INFINITY),
+                visible: if behind_wall {
+                    wall_gap.is_none()
+                } else {
+                    player.visible(self, observer)
+                },
                 collision_mins: player.collision_bounds(self).0,
                 collision_maxs: player.collision_bounds(self).1,
                 collision_transform: player.collision_transform(self),
@@ -176,6 +187,7 @@ impl CS2 {
             head: local_player.bone_position(self, Bones::Head.u64()),
             bones: local_bones,
             skeleton: local_skeleton,
+            wall_gap: f32::INFINITY,
             visible: true,
             collision_mins: local_player.collision_bounds(self).0,
             collision_maxs: local_player.collision_bounds(self).1,

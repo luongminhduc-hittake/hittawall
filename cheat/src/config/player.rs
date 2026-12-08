@@ -44,6 +44,7 @@ pub enum VisibilityMode {
     All,
     InvisibleOnly,
     VisibleOnly,
+    BehindWall,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -68,6 +69,16 @@ pub struct PlayerConfig {
     pub armor_bar: bool,
     pub visibility: VisibilityMode,
     pub max_distance: f32,
+    /// max gap in world units between the wall and the target, `0` disables the check
+    pub gap_threshold: f32,
+}
+
+impl PlayerConfig {
+    /// `BehindWall`: show only when fully hidden and its nearest wall is close enough.
+    /// `gap` is `f32::INFINITY` when the distance could not be measured.
+    pub fn behind_wall_shown(&self, visible: bool, gap: f32) -> bool {
+        !visible && (self.gap_threshold <= 0.0 || gap <= self.gap_threshold)
+    }
 }
 
 impl Default for PlayerConfig {
@@ -92,13 +103,14 @@ impl Default for PlayerConfig {
             armor_bar: true,
             visibility: VisibilityMode::All,
             max_distance: 0.0,
+            gap_threshold: 64.0,
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{DrawMode, SnaplineMode};
+    use super::{DrawMode, PlayerConfig, SnaplineMode, VisibilityMode};
     use crate::config::Config;
 
     #[test]
@@ -122,5 +134,73 @@ snaplines = "PlayerColor"
         let config: Config = toml::from_str(legacy).expect("field da xoa phai duoc bo qua");
 
         assert_eq!(config.player.draw_box, DrawMode::Color);
+    }
+
+    #[test]
+    fn legacy_config_without_gap_threshold_uses_default() {
+        let legacy = "[player]\nvisibility = \"InvisibleOnly\"\n";
+        let config: Config =
+            toml::from_str(legacy).expect("config cu thieu gap_threshold phai nap duoc");
+
+        assert_eq!(config.player.gap_threshold, 64.0);
+        assert_eq!(config.player.visibility, VisibilityMode::InvisibleOnly);
+    }
+
+    #[test]
+    fn behind_wall_variant_parses() {
+        let text = "[player]\nvisibility = \"BehindWall\"\n";
+        let config: Config = toml::from_str(text).expect("variant BehindWall phai nap duoc");
+
+        assert_eq!(config.player.visibility, VisibilityMode::BehindWall);
+    }
+
+    #[test]
+    fn gap_threshold_zero_parses() {
+        let text = "[player]\ngap_threshold = 0.0\n";
+        let config: Config = toml::from_str(text).expect("gap_threshold = 0 phai nap duoc");
+
+        assert_eq!(config.player.gap_threshold, 0.0);
+    }
+
+    #[test]
+    fn behind_wall_shown_applies_visibility_and_gap() {
+        let mut config = PlayerConfig::default();
+        assert!(
+            !config.behind_wall_shown(true, 10.0),
+            "nhin thay -> khong hien"
+        );
+        assert!(
+            !config.behind_wall_shown(false, f32::INFINITY),
+            "khong xac dinh gap -> khong hien"
+        );
+        assert!(
+            !config.behind_wall_shown(false, 100.0),
+            "xa tuong hon nguong -> khong hien"
+        );
+        assert!(config.behind_wall_shown(false, 10.0), "dinh tuong -> hien");
+        assert!(
+            !config.behind_wall_shown(false, f32::NAN),
+            "gap NaN -> fail-closed, khong hien"
+        );
+
+        config.gap_threshold = 0.0;
+        assert!(
+            config.behind_wall_shown(false, f32::INFINITY),
+            "0 = tat nguong, dieu kien 3 bi bo qua"
+        );
+    }
+
+    #[test]
+    fn config_round_trips_behind_wall() {
+        let text = "[player]\nvisibility = \"BehindWall\"\ngap_threshold = 32.0\n";
+        let config: Config = toml::from_str(text).expect("phai nap duoc");
+        let written = toml::to_string(&config).expect("phai ghi duoc");
+
+        assert!(written.contains("BehindWall"), "phai ghi ra ten variant");
+        assert!(written.contains("32.0"), "phai ghi ra gap_threshold");
+
+        let back: Config = toml::from_str(&written).expect("phai doc lai duoc");
+        assert_eq!(back.player.visibility, VisibilityMode::BehindWall);
+        assert_eq!(back.player.gap_threshold, 32.0);
     }
 }

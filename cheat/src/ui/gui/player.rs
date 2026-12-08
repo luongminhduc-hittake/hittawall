@@ -106,6 +106,17 @@ impl AppState {
             ) {
                 self.send_config_game();
             }
+
+            if drag(
+                ui,
+                "Wall gap (u)",
+                DragValue::new(&mut self.config.player.gap_threshold)
+                    .range(0.0..=256.0)
+                    .speed(1.0)
+                    .suffix(" u"),
+            ) {
+                self.send_config_game();
+            }
         });
 
         ui.collapsing("Snaplines", |ui| {
