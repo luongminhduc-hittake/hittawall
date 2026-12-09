@@ -21,7 +21,7 @@ impl GuiState {
     pub fn new() -> Self {
         Self {
             display_scale: 1.0,
-            current_tab: Tab::Player,
+            current_tab: Tab::Esp,
             dirty: false,
             last_save: None,
         }

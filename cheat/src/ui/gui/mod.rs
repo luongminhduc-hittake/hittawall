@@ -20,12 +20,67 @@ mod helpers;
 mod hud;
 mod player;
 
-#[derive(PartialEq)]
+/// The three work tabs. The digit of a tab is the key that opens it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
-    Player,
-    Hud,
+    Esp,
+    Appearance,
     Config,
-    Application,
+}
+
+impl Tab {
+    pub fn all() -> [Tab; 3] {
+        [Tab::Esp, Tab::Appearance, Tab::Config]
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            Tab::Esp => "ESP",
+            Tab::Appearance => "Appearance",
+            Tab::Config => "Config",
+        }
+    }
+
+    pub fn index(&self) -> usize {
+        match self {
+            Tab::Esp => 1,
+            Tab::Appearance => 2,
+            Tab::Config => 3,
+        }
+    }
+
+    pub fn from_digit(digit: u8) -> Option<Tab> {
+        Self::all().get(usize::from(digit).checked_sub(1)?).copied()
+    }
+}
+
+/// What a key press means for the shell, once both "do not steal the key" gates
+/// are checked. `Dismiss` closes the top popup; with no popup it does nothing
+/// (closing the app is the window button, never a key).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shortcut {
+    Switch(Tab),
+    Dismiss,
+}
+
+pub fn shortcut_for(
+    key: egui::Key,
+    wants_keyboard_input: bool,
+    capturing_keybind: bool,
+) -> Option<Shortcut> {
+    // the focused widget first, then the hotkey recorder: they own the keyboard
+    if wants_keyboard_input || capturing_keybind {
+        return None;
+    }
+
+    let digit = match key {
+        egui::Key::Num1 => 1,
+        egui::Key::Num2 => 2,
+        egui::Key::Num3 => 3,
+        egui::Key::Escape => return Some(Shortcut::Dismiss),
+        _ => return None,
+    };
+    Tab::from_digit(digit).map(Shortcut::Switch)
 }
 
 impl AppState {
@@ -63,15 +118,13 @@ impl AppState {
         egui::Panel::left("sidebar")
             .resizable(false)
             .show(ui, |ui| {
-                ui.selectable_value(&mut self.gui_state.current_tab, Tab::Player, "Player");
-                ui.selectable_value(&mut self.gui_state.current_tab, Tab::Hud, "Hud");
-
-                ui.selectable_value(&mut self.gui_state.current_tab, Tab::Config, "Config");
-                ui.selectable_value(
-                    &mut self.gui_state.current_tab,
-                    Tab::Application,
-                    "Application",
-                );
+                for tab in Tab::all() {
+                    ui.selectable_value(
+                        &mut self.gui_state.current_tab,
+                        tab,
+                        format!("{}  {}", tab.index(), tab.label()),
+                    );
+                }
 
                 ui.with_layout(egui::Layout::bottom_up(Align::Min), |ui| {
                     ui.label(concat!("v", env!("CARGO_PKG_VERSION")));
@@ -95,11 +148,9 @@ impl AppState {
             });
 
         egui::CentralPanel::default().show(ui, |ui| match self.gui_state.current_tab {
-            Tab::Player => self.player_settings(ui),
-            Tab::Hud => self.hud_settings(ui),
-
-            Tab::Config => self.config_settings(ui),
-            Tab::Application => self.application_settings(ui),
+            // bridge until gui/esp.rs, appearance.rs and profiles.rs land
+            Tab::Esp => self.player_settings(ui),
+            Tab::Appearance | Tab::Config => self.hud_settings(ui),
         });
 
         self.render_error_popup(ui);
@@ -190,5 +241,78 @@ impl App {
         if overlay.window().inner_size() != size {
             let _ = overlay.window().request_inner_size(size);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use egui::Key;
+
+    use super::{Shortcut, Tab, shortcut_for};
+
+    #[test]
+    fn digits_map_to_tabs_in_order() {
+        assert_eq!(Tab::from_digit(1), Some(Tab::Esp));
+        assert_eq!(Tab::from_digit(2), Some(Tab::Appearance));
+        assert_eq!(Tab::from_digit(3), Some(Tab::Config));
+        assert_eq!(Tab::from_digit(0), None);
+        assert_eq!(Tab::from_digit(4), None);
+    }
+
+    #[test]
+    fn every_tab_has_a_label_and_a_stable_index() {
+        for (index, tab) in Tab::all().iter().enumerate() {
+            assert_eq!(tab.index(), index + 1, "index must match the digit");
+            assert!(!tab.label().is_empty());
+        }
+    }
+
+    #[test]
+    fn digits_pick_tabs_when_nothing_else_wants_the_keyboard() {
+        assert_eq!(
+            shortcut_for(Key::Num2, false, false),
+            Some(Shortcut::Switch(Tab::Appearance))
+        );
+        assert_eq!(
+            shortcut_for(Key::Num1, false, false),
+            Some(Shortcut::Switch(Tab::Esp))
+        );
+        assert_eq!(
+            shortcut_for(Key::Num3, false, false),
+            Some(Shortcut::Switch(Tab::Config))
+        );
+    }
+
+    #[test]
+    fn a_focused_text_field_keeps_the_digits_and_the_escape() {
+        for key in [Key::Num1, Key::Num2, Key::Num3, Key::Escape] {
+            assert_eq!(
+                shortcut_for(key, true, false),
+                None,
+                "{key:?} must reach the text field, not the shell"
+            );
+        }
+    }
+
+    #[test]
+    fn a_keybind_being_recorded_keeps_every_key() {
+        for key in [Key::Num1, Key::Num2, Key::Num3, Key::Escape] {
+            assert_eq!(
+                shortcut_for(key, false, true),
+                None,
+                "{key:?} belongs to the hotkey, not to the shell"
+            );
+        }
+    }
+
+    #[test]
+    fn escape_asks_to_dismiss_and_other_keys_do_nothing() {
+        assert_eq!(
+            shortcut_for(Key::Escape, false, false),
+            Some(Shortcut::Dismiss),
+            "escape closes the top popup and must never close the app"
+        );
+        assert_eq!(shortcut_for(Key::A, false, false), None);
+        assert_eq!(shortcut_for(Key::Num0, false, false), None);
     }
 }

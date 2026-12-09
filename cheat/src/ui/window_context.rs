@@ -233,9 +233,23 @@ fn prep_ctx(ctx: &egui::Context, accent_color: egui::Color32) {
 
 fn gui_style(style: &mut Style, accent_color: egui::Color32) {
     style.interaction.selectable_labels = false;
-    for font in style.text_styles.iter_mut() {
-        font.1.size = 16.0;
+    // only the places with room grow: block titles, headings, mono text
+    for (text_style, font) in style.text_styles.iter_mut() {
+        font.size = match text_style {
+            egui::TextStyle::Small => 13.0,
+            egui::TextStyle::Heading => 19.0,
+            egui::TextStyle::Monospace => 15.0,
+            _ => 16.0,
+        };
     }
+
+    style.spacing.item_spacing = egui::vec2(8.0, 4.0);
+    style.spacing.interact_size.y = 20.0;
+    // one radius token for every widget, never set per widget
+    style.visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(4);
+    style.visuals.widgets.hovered.corner_radius = egui::CornerRadius::same(4);
+    style.visuals.widgets.active.corner_radius = egui::CornerRadius::same(4);
+    style.visuals.window_corner_radius = egui::CornerRadius::same(4);
     //style.visuals.override_text_color = Some(Color32::WHITE);
 
     style.visuals.window_fill = Colors::BASE;
@@ -271,4 +285,62 @@ fn gui_style(style: &mut Style, accent_color: egui::Color32) {
     style.visuals.widgets.open.bg_stroke = bg_stroke;
     style.visuals.widgets.open.fg_stroke = fg_stroke;
     style.visuals.widgets.open.weak_bg_fill = Colors::HIGHLIGHT;
+}
+
+#[cfg(test)]
+mod tests {
+    use egui::{Style, TextStyle};
+
+    use super::gui_style;
+    use crate::ui::color::Colors;
+
+    fn styled() -> Style {
+        let mut style = Style::default();
+        gui_style(&mut style, Colors::BLUE);
+        style
+    }
+
+    fn size_of(style: &Style, text_style: TextStyle) -> f32 {
+        style
+            .text_styles
+            .get(&text_style)
+            .expect("style must exist")
+            .size
+    }
+
+    #[test]
+    fn text_sizes_grow_only_where_the_layout_has_room() {
+        let style = styled();
+        assert_eq!(size_of(&style, TextStyle::Small), 13.0);
+        assert_eq!(size_of(&style, TextStyle::Body), 16.0);
+        assert_eq!(size_of(&style, TextStyle::Button), 16.0);
+        assert_eq!(size_of(&style, TextStyle::Heading), 19.0);
+        assert_eq!(size_of(&style, TextStyle::Monospace), 15.0);
+    }
+
+    #[test]
+    fn spacing_and_one_corner_radius_come_from_the_style_tokens() {
+        let style = styled();
+        assert_eq!(style.spacing.item_spacing, egui::vec2(8.0, 4.0));
+        assert_eq!(style.spacing.interact_size.y, 20.0);
+
+        let widgets = &style.visuals.widgets;
+        for corner in [
+            widgets.inactive.corner_radius,
+            widgets.hovered.corner_radius,
+            widgets.active.corner_radius,
+        ] {
+            assert_eq!(corner, egui::CornerRadius::same(4));
+        }
+        assert_eq!(
+            style.visuals.window_corner_radius,
+            egui::CornerRadius::same(4)
+        );
+    }
+
+    #[test]
+    fn the_accent_colour_is_applied_to_the_selection() {
+        let style = styled();
+        assert_eq!(style.visuals.selection.bg_fill, Colors::BLUE);
+    }
 }
