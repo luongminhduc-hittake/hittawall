@@ -9,7 +9,6 @@ pub static APP_CONFIG_PATH: LazyLock<PathBuf> = LazyLock::new(|| BASE_PATH.join(
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ApplicationConfig {
-    pub first_launch: bool,
     pub config_name: String,
     pub overlay_enabled: bool,
 }
@@ -17,7 +16,6 @@ pub struct ApplicationConfig {
 impl Default for ApplicationConfig {
     fn default() -> Self {
         Self {
-            first_launch: true,
             config_name: DEFAULT_CONFIG_NAME.to_owned(),
             overlay_enabled: true,
         }

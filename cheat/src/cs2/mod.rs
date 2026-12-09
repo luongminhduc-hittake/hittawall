@@ -4,7 +4,7 @@ use glam::{IVec2, Mat4, Vec2};
 use shared::{Bones, Data, PlayerData};
 
 use crate::{
-    config::{Config, key::KeyMode, player::VisibilityMode},
+    config::{Config, player::VisibilityMode},
     constants::cs2,
     cs2::{
         entity::player::Player, features::esp_toggle::EspToggle, input::Input, key_codes::KeyCode,
@@ -273,15 +273,12 @@ impl CS2 {
         }
     }
 
-    fn check_hotkey(input: &Input, mode: KeyMode, key: KeyCode, active: &mut bool) -> bool {
-        match mode {
-            KeyMode::Hold => input.is_key_pressed(key),
-            KeyMode::Toggle => {
-                if input.key_just_pressed(key) {
-                    *active = !*active;
-                }
-                *active
-            }
+    /// The only hotkey mode the config still has: press once to turn it on, once
+    /// to turn it off.
+    fn check_hotkey(input: &Input, key: KeyCode, active: &mut bool) -> bool {
+        if input.key_just_pressed(key) {
+            *active = !*active;
         }
+        *active
     }
 }

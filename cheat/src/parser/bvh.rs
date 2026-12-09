@@ -31,20 +31,6 @@ impl Aabb {
         }
     }
 
-    #[allow(unused)]
-    pub fn min(&self) -> &Vec3 {
-        &self.min
-    }
-
-    #[allow(unused)]
-    pub fn max(&self) -> &Vec3 {
-        &self.max
-    }
-
-    pub fn centroid(&self) -> Vec3 {
-        (self.min + self.max) / 2.0
-    }
-
     pub fn from_points(points: &[Vec3]) -> Self {
         let mut aabb = Aabb::new();
         for &p in points {
@@ -215,29 +201,6 @@ impl Bvh {
 
     pub fn surface_materials(&self) -> &[SurfaceMaterial] {
         &self.materials
-    }
-
-    #[allow(unused)]
-    pub fn triangles(&self, position: &Vec3) -> Vec<&Triangle> {
-        self.triangles
-            .iter()
-            .filter(|tri| (tri.centroid() - position).length() < 1000.0)
-            .collect()
-    }
-
-    #[allow(unused)]
-    pub fn aabbs(&self, position: &Vec3) -> Vec<&Aabb> {
-        self.nodes
-            .iter()
-            .filter_map(|node| {
-                let aabb = node.aabb();
-                if (aabb.centroid() - position).length() < 1000.0 {
-                    Some(aabb)
-                } else {
-                    None
-                }
-            })
-            .collect()
     }
 
     pub fn build(&mut self) {
@@ -453,87 +416,6 @@ impl Bvh {
                 self.segment_nearest_hit(*right, origin, direction, max_t, best);
             }
         }
-    }
-
-    #[allow(unused)]
-    pub fn triangles_near(&self, position: Vec3, radius: f32) -> Vec<&Triangle> {
-        let mut result = Vec::new();
-        if let Some(root) = self.root {
-            self.collect_triangles_near(root, position, radius, &mut result);
-        }
-        result
-    }
-
-    #[allow(unused)]
-    pub fn aabbs_near(&self, position: Vec3, radius: f32) -> Vec<&Aabb> {
-        let mut result = Vec::new();
-        if let Some(root) = self.root {
-            self.collect_aabbs_near(root, position, radius, &mut result);
-        }
-        result
-    }
-
-    #[allow(unused)]
-    fn collect_triangles_near<'a>(
-        &'a self,
-        node_idx: usize,
-        position: Vec3,
-        radius: f32,
-        result: &mut Vec<&'a Triangle>,
-    ) {
-        let node = &self.nodes[node_idx];
-        let aabb = node.aabb();
-
-        if !self.sphere_aabb_intersect(position, radius, aabb) {
-            return;
-        }
-
-        match node {
-            BvhNode::Leaf { primitives, .. } => {
-                for &idx in primitives {
-                    let tri = &self.triangles[idx];
-                    if (tri.centroid() - position).length() <= radius {
-                        result.push(tri);
-                    }
-                }
-            }
-            BvhNode::Branch { left, right, .. } => {
-                self.collect_triangles_near(*left, position, radius, result);
-                self.collect_triangles_near(*right, position, radius, result);
-            }
-        }
-    }
-
-    #[allow(unused)]
-    fn collect_aabbs_near<'a>(
-        &'a self,
-        node_idx: usize,
-        position: Vec3,
-        radius: f32,
-        result: &mut Vec<&'a Aabb>,
-    ) {
-        let node = &self.nodes[node_idx];
-        let aabb = node.aabb();
-
-        if !self.sphere_aabb_intersect(position, radius, aabb) {
-            return;
-        }
-
-        if (aabb.centroid() - position).length() <= radius {
-            result.push(aabb);
-        }
-
-        if let BvhNode::Branch { left, right, .. } = node {
-            self.collect_aabbs_near(*left, position, radius, result);
-            self.collect_aabbs_near(*right, position, radius, result);
-        }
-    }
-
-    #[allow(unused)]
-    fn sphere_aabb_intersect(&self, sphere_center: Vec3, sphere_radius: f32, aabb: &Aabb) -> bool {
-        let closest_point = sphere_center.clamp(aabb.min, aabb.max);
-        let distance_sq = (sphere_center - closest_point).length_squared();
-        distance_sq <= sphere_radius * sphere_radius
     }
 }
 

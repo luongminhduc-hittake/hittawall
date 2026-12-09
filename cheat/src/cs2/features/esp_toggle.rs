@@ -1,7 +1,4 @@
-use crate::{
-    config::{Config, key::KeyMode},
-    cs2::CS2,
-};
+use crate::{config::Config, cs2::CS2};
 
 pub struct EspToggle {
     pub active: bool,
@@ -17,7 +14,7 @@ impl CS2 {
     pub fn esp_toggle(&mut self, config: &Config) {
         let hotkey = config.player.esp_hotkey;
 
-        Self::check_hotkey(&self.input, KeyMode::Toggle, hotkey, &mut self.esp.active);
+        Self::check_hotkey(&self.input, hotkey, &mut self.esp.active);
     }
 
     pub fn esp_enabled(&self, config: &Config) -> bool {

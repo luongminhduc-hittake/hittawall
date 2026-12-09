@@ -1,8 +1,6 @@
-#![allow(unused)]
 use std::sync::LazyLock;
 
 use egui::Color32;
-use serde::{Deserialize, Serialize};
 
 /// Put `color` into the ui style. Every path that swaps the loaded config calls
 /// this, so the accent on screen always belongs to the config in memory.

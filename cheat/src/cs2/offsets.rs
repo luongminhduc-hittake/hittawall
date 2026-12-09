@@ -52,22 +52,66 @@ macro_rules! field_stmt {
         $off.$field.$fdef = $proc.read($fdef);
     }};
     ($proc:ident, $off:ident, $client:ident, $physics:ident, $field:ident, $fdef:ident, class_size ($class:literal)) => {{
-        $off.$field.$fdef = $client.get_class($class)?.size() as _;
+        let Some(class) = $client.get_class($class) else {{
+            crate::error::report(missing_schema_offset(
+                concat!(stringify!($field), ".", stringify!($fdef)),
+                $class,
+                "class size",
+            ));
+            return None;
+        }};
+        $off.$field.$fdef = class.size() as _;
     }};
     ($proc:ident, $off:ident, $client:ident, $physics:ident, $field:ident, $fdef:ident, fixed ($value:literal)) => {{
         $off.$field.$fdef = $value;
     }};
     ($proc:ident, $off:ident, $client:ident, $physics:ident, $field:ident, $fdef:ident, schema ($class:literal, $field_name:literal)) => {{
-        $off.$field.$fdef = $client.get($class, $field_name)?;
+        let Some($fdef) = $client.get($class, $field_name) else {{
+            crate::error::report(missing_schema_offset(
+                concat!(stringify!($field), ".", stringify!($fdef)),
+                $class,
+                $field_name,
+            ));
+            return None;
+        }};
+        $off.$field.$fdef = $fdef;
     }};
     ($proc:ident, $off:ident, $client:ident, $physics:ident, $field:ident, $fdef:ident, phys ($class:literal, $field_name:literal)) => {{
-        $off.$field.$fdef = $physics.get($class, $field_name)?;
+        let Some($fdef) = $physics.get($class, $field_name) else {{
+            crate::error::report(missing_schema_offset(
+                concat!(stringify!($field), ".", stringify!($fdef)),
+                $class,
+                $field_name,
+            ));
+            return None;
+        }};
+        $off.$field.$fdef = $fdef;
     }};
     ($proc:ident, $off:ident, $client:ident, $physics:ident, $field:ident, $fdef:ident, schema_sub ($class:literal, $field_name:literal, $sub:literal)) => {{
-        $off.$field.$fdef = $client.get($class, $field_name)? - $sub;
+        $off.$field.$fdef = match $client.get($class, $field_name) {{
+            Some(offset) => offset - $sub,
+            None => {{
+                crate::error::report(missing_schema_offset(
+                    concat!(stringify!($field), ".", stringify!($fdef)),
+                    $class,
+                    $field_name,
+                ));
+                return None;
+            }}
+        }};
     }};
     ($proc:ident, $off:ident, $client:ident, $physics:ident, $field:ident, $fdef:ident, schema_add ($class:literal, $field_name:literal, $add:literal)) => {{
-        $off.$field.$fdef = $client.get($class, $field_name)? + $add;
+        $off.$field.$fdef = match $client.get($class, $field_name) {{
+            Some(offset) => offset + $add,
+            None => {{
+                crate::error::report(missing_schema_offset(
+                    concat!(stringify!($field), ".", stringify!($fdef)),
+                    $class,
+                    $field_name,
+                ));
+                return None;
+            }}
+        }};
     }};
     ($proc:ident, $off:ident, $client:ident, $physics:ident, $field:ident, $fdef:ident, deref ($src:ident, $off_lit:literal, $add_lit:literal)) => {{
         $off.$field.$fdef = $proc.read::<usize>($off.$field.$src + $off_lit) + $add_lit;
@@ -188,9 +232,10 @@ schema! {
 
     convar: ConvarOffsets {
         ffa: convar("mp_teammates_are_enemies"),
-        sensitivity: convar("sensitivity"),
     }
 
+    // only what the esp reads: every line here is a way for a CS2 patch to stop
+    // the tool from attaching, so a dead field is a pure liability
     client: {
         controller: PlayerControllerOffsets {
             steam_id: schema("CBasePlayerController", "m_steamID"),
@@ -199,23 +244,14 @@ schema! {
                 "CCSPlayerController_InGameMoneyServices",
                 "m_iAccount"
             ),
-            color: schema("CCSPlayerController", "m_iCompTeammateColor"),
-            name: schema("CBasePlayerController", "m_iszPlayerName"),
             pawn: schema("CBasePlayerController", "m_hPawn"),
-            desired_fov: schema("CBasePlayerController", "m_iDesiredFOV"),
-            rank: schema("CCSPlayerController", "m_iCompetitiveRanking"),
-            rank_type: schema("CCSPlayerController", "m_iCompetitiveRankType"),
-            action_tracking_services: schema("CCSPlayerController", "m_pActionTrackingServices"),
         }
         entity: EntityOffsets {
-            subclass_vdata: schema_add("C_BaseEntity", "m_nSubclassID", 0x08),
-            owner_entity: schema("C_BaseEntity", "m_hOwnerEntity"),
             health: schema("C_BaseEntity", "m_iHealth"),
             max_health: schema("C_BaseEntity", "m_iMaxHealth"),
             team: schema("C_BaseEntity", "m_iTeamNum"),
             life_state: schema("C_BaseEntity", "m_lifeState"),
             game_scene_node: schema("C_BaseEntity", "m_pGameSceneNode"),
-            velocity: schema("C_BaseEntity", "m_vecVelocity"),
             collision: schema("C_BaseEntity", "m_pCollision"),
         }
         collision: CollisionOffsets {
@@ -223,120 +259,27 @@ schema! {
             maxs: schema("CCollisionProperty", "m_vecMaxs"),
         }
         pawn: PawnOffsets {
-            controller: schema("C_BasePlayerPawn", "m_hController"),
             armor: schema("C_CSPlayerPawn", "m_ArmorValue"),
-            fov_multiplier: schema("C_BasePlayerPawn", "m_flFOVSensitivityAdjust"),
             eye_offset: schema("C_BaseModelEntity", "m_vecViewOffset"),
-            shots_fired: schema("C_CSPlayerPawn", "m_iShotsFired"),
             view_angles: schema("C_BasePlayerPawn", "v_angle"),
-            eye_angles: schema("C_CSPlayerPawn", "m_angEyeAngles"),
-            flags: schema("C_BaseEntity", "m_fFlags"),
-            crosshair_entity: schema("C_CSPlayerPawn", "m_iIDEntIndex"),
-            is_scoped: schema("C_CSPlayerPawn", "m_bIsScoped"),
             deathmatch_immunity: schema("C_CSPlayerPawn", "m_bGunGameImmunity"),
             observer_services: schema("C_BasePlayerPawn", "m_pObserverServices"),
             spotted_state: schema("C_CSPlayerPawn", "m_entitySpottedState"),
-            flash_alpha: schema("C_CSPlayerPawnBase", "m_flFlashMaxAlpha"),
-            flash_duration: schema("C_CSPlayerPawnBase", "m_flFlashDuration"),
-            camera_services: schema("C_BasePlayerPawn", "m_pCameraServices"),
-            item_services: schema("C_BasePlayerPawn", "m_pItemServices"),
-            weapon_services: schema("C_BasePlayerPawn", "m_pWeaponServices"),
-            aim_punch_services: schema("C_CSPlayerPawn", "m_pAimPunchServices"),
-            bullet_services: schema("C_CSPlayerPawn", "m_pBulletServices"),
         }
         game_scene_node: GameSceneNodeOffsets {
             dormant: schema("CGameSceneNode", "m_bDormant"),
             origin: schema("CGameSceneNode", "m_vecAbsOrigin"),
             node_to_world: schema("CGameSceneNode", "m_nodeToWorld"),
             model_state: schema("CSkeletonInstance", "m_modelState"),
-            model_name: schema("CModelState", "m_ModelName"),
-        }
-        smoke: SmokeOffsets {
-            did_smoke_effect: schema("C_SmokeGrenadeProjectile", "m_bDidSmokeEffect"),
-            smoke_color: schema("C_SmokeGrenadeProjectile", "m_vSmokeColor"),
-        }
-        molotov: MolotovOffsets {
-            is_incendiary: schema("C_MolotovProjectile", "m_bIsIncGrenade"),
-        }
-        inferno: InfernoOffsets {
-            is_burning: schema("C_Inferno", "m_bFireIsBurning"),
-            fire_count: schema("C_Inferno", "m_fireCount"),
-            fire_positions: schema("C_Inferno", "m_firePositions"),
         }
         spotted_state: SpottedStateOffsets {
-            spotted: schema("EntitySpottedState_t", "m_bSpotted"),
             mask: schema("EntitySpottedState_t", "m_bSpottedByMask"),
-        }
-        camera_services: CameraServicesOffsets {
-            fov: schema("CCSPlayerBase_CameraServices", "m_iFOV"),
-        }
-        item_services: ItemServicesOffsets {
-            has_defuser: schema("CCSPlayer_ItemServices", "m_bHasDefuser"),
-            has_helmet: schema("CCSPlayer_ItemServices", "m_bHasHelmet"),
-        }
-        weapon_services: WeaponServicesOffsets {
-            weapons: schema("CPlayer_WeaponServices", "m_hMyWeapons"),
-            active_weapon: schema("CPlayer_WeaponServices", "m_hActiveWeapon"),
-        }
-        aim_punch_services: AimPunchServicesOffsets {
-            aim_punch_cache: schema_sub("CCSPlayer_AimPunchServices", "m_unpredictableBaseTick", 0x18),
-        }
-        action_tracking: ActionTrackingServicesOffsets {
-            round_kills: schema("CCSPlayerController_ActionTrackingServices", "m_iNumRoundKills"),
-            round_damage: schema("CCSPlayerController_ActionTrackingServices", "m_flTotalRoundDamageDealt"),
-            per_round_stats: schema("CCSPlayerController_ActionTrackingServices", "m_perRoundStats"),
-        }
-        bullet_services: BulletServicesOffsets {
-            total_hits: schema("CCSPlayer_BulletServices", "m_totalHitsOnServer"),
-        }
-        per_round_stats: PerRoundStatsOffsets {
-            kills: schema("CSPerRoundStats_t", "m_iKills"),
-            deaths: schema("CSPerRoundStats_t", "m_iDeaths"),
-            assists: schema("CSPerRoundStats_t", "m_iAssists"),
-            damage: schema("CSPerRoundStats_t", "m_iDamage"),
-            size: class_size("CSPerRoundStats_t"),
         }
         observer_services: ObserverServicesOffsets {
             target: schema("CPlayer_ObserverServices", "m_hObserverTarget"),
         }
-        econ_item_view: EconItemViewOffsets {
-            item_definition_index: schema("C_EconItemView", "m_iItemDefinitionIndex"),
-        }
-        model_data: ModelDataOffsets {
-            model: schema("CModelState", "m_hModel"),
-            hitbox_set: schema("CSkeletonInstance", "m_nHitboxSet"),
-        }
-        weapon_vdata: WeaponVDataOffsets {
-            damage: schema("CCSWeaponBaseVData", "m_nDamage"),
-            headshot_multiplier: schema("CCSWeaponBaseVData", "m_flHeadshotMultiplier"),
-            armor_ratio: schema("CCSWeaponBaseVData", "m_flArmorRatio"),
-            penetration: schema("CCSWeaponBaseVData", "m_flPenetration"),
-            range: schema("CCSWeaponBaseVData", "m_flRange"),
-            range_modifier: schema("CCSWeaponBaseVData", "m_flRangeModifier"),
-        }
-        weapon: WeaponOffsets {
-            attribute_manager: schema("C_EconEntity", "m_AttributeManager"),
-            item: schema("C_AttributeContainer", "m_Item"),
-            item_definition_index: schema("C_EconItemView", "m_iItemDefinitionIndex"),
-            clip_primary: schema("C_BasePlayerWeapon", "m_iClip1"),
-            reserve_ammo: schema("C_BasePlayerWeapon", "m_pReserveAmmo"),
-        }
-        planted_c4: PlantedC4Offsets {
-            is_ticking: schema("C_PlantedC4", "m_bBombTicking"),
-            blow_time: schema("C_PlantedC4", "m_flC4Blow"),
-            being_defused: schema("C_PlantedC4", "m_bBeingDefused"),
-            is_defused: schema("C_PlantedC4", "m_bBombDefused"),
-            has_exploded: schema("C_PlantedC4", "m_bHasExploded"),
-            defuse_time: schema("C_PlantedC4", "m_flDefuseCountDown"),
-            defuse_time_left: schema("C_PlantedC4", "m_flDefuseCountDown"),
-        }
         model_state: ModelState {
             skeleton_instance: schema("CBodyComponentSkeletonInstance", "m_skeletonInstance"),
-        }
-        network_velocity: NetworkVelocityOffsets {
-            x: fixed(0x10),
-            y: fixed(0x18),
-            z: fixed(0x20),
         }
         entity_identity: EntityIdentityOffsets {
             size: class_size("CEntityIdentity"),
@@ -348,15 +291,27 @@ schema! {
             vertices: phys("RnHull_t", "m_VertexPositions"),
             edges: phys("RnHull_t", "m_Edges"),
             faces: phys("RnHull_t", "m_Faces"),
-            flags: phys("RnHull_t", "m_nFlags"),
         }
         mesh: PhysMeshOffsets {
             vertices: phys("RnMesh_t", "m_Vertices"),
             triangles: phys("RnMesh_t", "m_Triangles"),
             materials: phys("RnMesh_t", "m_Materials"),
-            flags: phys("RnMesh_t", "m_nFlags"),
         }
     }
+}
+
+/// The popup for an offset the schema lookup could not find. A missing offset
+/// used to be a warn line and a tool that never attaches, with nothing on screen.
+pub fn missing_schema_offset(path: &str, class: &str, field: &str) -> crate::error::AppError {
+    crate::error::AppError::new(
+        format!("offset:{path}"),
+        "CS2 offsets are out of date",
+        format!(
+            "hittawall could not find the offset `{path}` ({class}::{field}). The game was probably updated."
+        ),
+    )
+    .details(format!("missing schema field: {class}::{field}"))
+    .fix("Update hittawall to a build that matches this CS2 version.")
 }
 
 impl CS2 {
@@ -366,4 +321,120 @@ impl CS2 {
         find_offsets_body!(proc, offsets, schema, client, physics);
         Some(offsets)
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::missing_schema_offset;
+
+    #[test]
+    fn a_missing_offset_names_itself_in_the_popup() {
+        let error = missing_schema_offset("pawn.armor", "C_CSPlayerPawn", "m_ArmorValue");
+
+        assert!(
+            error.message.contains("pawn.armor"),
+            "the popup must name the offset that broke: {}",
+            error.message
+        );
+        assert!(
+            error.message.contains("C_CSPlayerPawn") && error.message.contains("m_ArmorValue"),
+            "the popup must name the schema field too: {}",
+            error.message
+        );
+        assert!(
+            error
+                .details
+                .as_deref()
+                .unwrap_or("")
+                .contains("m_ArmorValue"),
+            "the details must carry the schema field"
+        );
+    }
+
+    /// Every field the schema block resolves must be one the esp actually reads:
+    /// a dead field is a field Valve can rename to stop the tool from attaching.
+    #[test]
+    fn the_schema_block_asks_only_for_offsets_the_esp_reads() {
+        assert_eq!(schema_field_paths(), REQUIRED_OFFSETS);
+    }
+
+    /// `scope.owner.field`, straight out of the `schema!` block.
+    fn schema_field_paths() -> Vec<String> {
+        let source = include_str!("offsets.rs");
+        let start = source
+            .find("schema! {\n    library")
+            .expect("the schema block");
+        let mut scope = String::new();
+        let mut owner = String::new();
+        let mut paths = Vec::new();
+
+        for raw in source[start..].lines() {
+            let line = raw.trim();
+            // `client: {` opens a scope, `pawn: PawnOffsets {` an owner struct
+            if let Some(scope_name) = line.strip_suffix(": {")
+                && !scope_name.contains([' ', ':'])
+            {
+                scope = scope_name.to_owned();
+                continue;
+            }
+            let Some((name, rest)) = line.split_once(": ") else {
+                continue;
+            };
+            if rest.ends_with('{') {
+                owner = name.to_owned();
+                continue;
+            }
+            let is_leaf = [
+                "schema(",
+                "schema_add(",
+                "schema_sub(",
+                "phys(",
+                "class_size(",
+            ]
+            .iter()
+            .any(|kind| rest.starts_with(kind));
+            if is_leaf {
+                paths.push(format!("{scope}.{owner}.{name}"));
+            }
+        }
+        paths
+    }
+
+    /// The offsets the overlay reads. Its name says it is a whitelist: adding a
+    /// line here means the esp now needs it, and a CS2 patch that renames it can
+    /// stop the tool from attaching.
+    const REQUIRED_OFFSETS: &[&str] = &[
+        "client.controller.steam_id",
+        "client.controller.money_services",
+        "client.controller.money",
+        "client.controller.pawn",
+        "client.entity.health",
+        "client.entity.max_health",
+        "client.entity.team",
+        "client.entity.life_state",
+        "client.entity.game_scene_node",
+        "client.entity.collision",
+        "client.collision.mins",
+        "client.collision.maxs",
+        "client.pawn.armor",
+        "client.pawn.eye_offset",
+        "client.pawn.view_angles",
+        "client.pawn.deathmatch_immunity",
+        "client.pawn.observer_services",
+        "client.pawn.spotted_state",
+        "client.game_scene_node.dormant",
+        "client.game_scene_node.origin",
+        "client.game_scene_node.node_to_world",
+        "client.game_scene_node.model_state",
+        "client.spotted_state.mask",
+        "client.observer_services.target",
+        "client.model_state.skeleton_instance",
+        "client.entity_identity.size",
+        "physics.hull.vertices",
+        "physics.hull.edges",
+        "physics.hull.faces",
+        "physics.mesh.vertices",
+        "physics.mesh.triangles",
+        "physics.mesh.materials",
+    ];
 }

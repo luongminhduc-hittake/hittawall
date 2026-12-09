@@ -2,6 +2,13 @@ use std::collections::{HashMap, HashSet};
 
 use crate::os::process::Process;
 
+/// A scope count read from game memory. `Class::new` already guards its
+/// `field_count` the same way: a negative count is a huge `usize` and a loop
+/// that never ends, on the game thread, with no crash and no log.
+fn valid_scope_count(count: i32) -> bool {
+    (0..=0x10000).contains(&count)
+}
+
 pub struct Schema {
     scopes: HashMap<String, ModuleScope>,
 }
@@ -14,6 +21,10 @@ impl Schema {
         let schema_system: usize = process.read(schema_system);
 
         let type_scopes_len: i32 = process.read(schema_system + 0x1F0);
+        if !valid_scope_count(type_scopes_len) {
+            utils::warn!("implausible type scope count: {type_scopes_len}");
+            return None;
+        }
         let type_scopes_vec: usize = process.read(schema_system + 0x1F8);
         let mut scopes = HashMap::new();
         for i in 0..type_scopes_len as usize {
@@ -23,13 +34,6 @@ impl Schema {
         }
 
         Some(Self { scopes })
-    }
-
-    #[allow(unused)]
-    pub fn get(&self, library: &str, class: &str, field: &str) -> Option<usize> {
-        let scope = self.scopes.get(library)?;
-        let class = scope.get_class(class)?;
-        class.get(field)
     }
 
     pub fn get_library(&self, library: &str) -> Option<&ModuleScope> {
@@ -144,5 +148,42 @@ impl Field {
         let offset = process.read::<i32>(address + 0x10) as usize;
 
         Self { name, offset }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::valid_scope_count;
+
+    #[test]
+    fn a_negative_scope_count_is_refused_before_the_loop() {
+        assert!(!valid_scope_count(-1), "as usize would be 1.8e19 passes");
+        assert!(!valid_scope_count(i32::MIN));
+    }
+
+    #[test]
+    fn the_scope_count_is_checked_before_the_loop() {
+        // reaching the loop needs a live cs2 process, so pin the wiring itself:
+        // read the count, refuse it, and only then loop
+        let source = include_str!("schema.rs");
+        let read = source.find("let type_scopes_len: i32").expect("read");
+        let guard = source
+            .find("valid_scope_count(type_scopes_len)")
+            .expect("guard");
+        let loop_start = source
+            .find("for i in 0..type_scopes_len as usize")
+            .expect("loop");
+        assert!(
+            read < guard && guard < loop_start,
+            "guard phai chay truoc vong lap"
+        );
+    }
+
+    #[test]
+    fn a_reasonable_scope_count_passes_the_guard() {
+        assert!(valid_scope_count(0));
+        assert!(valid_scope_count(1));
+        assert!(valid_scope_count(0x10000));
+        assert!(!valid_scope_count(0x10001), "way past any real schema");
     }
 }

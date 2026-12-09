@@ -23,19 +23,17 @@ impl AppState {
             _ => {}
         }
 
-        let sound_alpha = Some(1.0);
-
         if self.config.player.visibility == VisibilityMode::BehindWall {
-            self.player_box(painter, player, data, sound_alpha, false);
+            self.player_box(painter, player, data, Some(1.0), false);
             return;
         }
 
         let visible_only = self.config.player.visibility == VisibilityMode::VisibleOnly;
         if !visible_only || player.visible {
-            self.player_box(painter, player, data, sound_alpha, true);
-            self.player_tracers(painter, player, data, sound_alpha);
+            self.player_box(painter, player, data, Some(1.0), true);
+            self.player_tracers(painter, player, data, Some(1.0));
         }
-        self.skeleton(painter, player, data, sound_alpha);
+        self.skeleton(painter, player, data, Some(1.0));
     }
 
     fn player_box(
@@ -174,7 +172,10 @@ impl AppState {
         );
 
         let snapline_radius = self.config.player.snapline_radius_gap;
-        let target = world_to_screen_normalized(&target_pos, data);
+        // an enemy behind the camera has no direction to draw towards
+        let Some(target) = world_to_screen_normalized(&target_pos, data) else {
+            return;
+        };
 
         let direction = target - origin;
         let distance = direction.length();

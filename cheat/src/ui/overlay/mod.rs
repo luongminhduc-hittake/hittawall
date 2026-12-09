@@ -18,7 +18,6 @@ impl AppState {
         let data = &*data_guard;
 
         self.draw_world(&painter, data);
-        self.draw_hud(&painter, data);
     }
 
     fn draw_world(&self, painter: &Painter, data: &Data) {
@@ -35,6 +34,4 @@ impl AppState {
             }
         }
     }
-
-    fn draw_hud(&self, _painter: &Painter, _data: &Data) {}
 }

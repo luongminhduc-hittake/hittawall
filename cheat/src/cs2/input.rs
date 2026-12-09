@@ -30,13 +30,6 @@ impl Input {
         self.current_state = DynamicBitSet::from(state);
     }
 
-    pub fn is_key_pressed(&self, key: KeyCode) -> bool {
-        if key == KeyCode::None {
-            return false;
-        }
-        self.current_state.get(key.usize()).unwrap_or(false)
-    }
-
     pub fn key_just_pressed(&self, key: KeyCode) -> bool {
         if key == KeyCode::None {
             return false;

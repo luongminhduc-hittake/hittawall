@@ -4,12 +4,44 @@ use std::{
     ops::RangeInclusive,
     os::unix::fs::FileExt,
     path::PathBuf,
+    sync::atomic::{AtomicBool, AtomicU32, Ordering},
 };
 
 use bytemuck::Pod;
 use nix::libc::{self, iovec, process_vm_readv};
 
-use crate::constants::{cs2, elf};
+use crate::{
+    constants::{cs2, elf},
+    error::{self, AppError},
+};
+
+/// A failed read on its own is normal: the cheat probes addresses that need not
+/// be mapped. A long unbroken streak is not — every value we draw is then zero,
+/// which means the offsets no longer match the running build.
+#[derive(Default)]
+pub struct ReadHealth {
+    streak: AtomicU32,
+    reported: AtomicBool,
+}
+
+impl ReadHealth {
+    pub const LIMIT: u32 = 64;
+
+    /// Records one read. `true` at most once per failure streak, so a dead
+    /// process cannot raise a popup on every frame.
+    pub fn record(&self, succeeded: bool) -> bool {
+        if succeeded {
+            self.streak.store(0, Ordering::Relaxed);
+            self.reported.store(false, Ordering::Relaxed);
+            return false;
+        }
+        let streak = self.streak.fetch_add(1, Ordering::Relaxed) + 1;
+        if streak < Self::LIMIT {
+            return false;
+        }
+        !self.reported.swap(true, Ordering::Relaxed)
+    }
+}
 
 pub struct Process {
     pub pid: i32,
@@ -17,6 +49,7 @@ pub struct Process {
     path: PathBuf,
     pub data_range: RangeInclusive<usize>,
     mem_error: Option<String>,
+    read_health: ReadHealth,
 }
 
 impl Process {
@@ -28,6 +61,7 @@ impl Process {
                 file: OpenOptions::new().read(true).open("/dev/null").unwrap(),
                 data_range: 0..=0,
                 mem_error: None,
+                read_health: ReadHealth::default(),
             };
         }
 
@@ -46,6 +80,7 @@ impl Process {
             file,
             data_range: 0..=0,
             mem_error,
+            read_health: ReadHealth::default(),
         };
 
         let libs: Vec<usize> = cs2::LIBS
@@ -93,11 +128,30 @@ impl Process {
             iov_len: buffer.len(),
         };
 
-        unsafe {
-            process_vm_readv(self.pid, &local_iov, 1, &remote_iov, 1, 0);
-        }
+        let read = unsafe { process_vm_readv(self.pid, &local_iov, 1, &remote_iov, 1, 0) } as usize;
+        self.record_read(read == buffer.len());
 
         t
+    }
+
+    fn record_read(&self, succeeded: bool) {
+        if !self.read_health.record(succeeded) {
+            return;
+        }
+        error::report(
+            AppError::new(
+                "read_failures",
+                "Reads from the game are failing",
+                format!(
+                    "The last {} memory reads all failed, so what the overlay draws is zeroed \n
+                     placeholder data.",
+                    ReadHealth::LIMIT
+                ),
+            )
+            .details("This usually means the offsets no longer match the running CS2 build.")
+            .fix("Wait for an offset update for this game build.")
+            .fix("Check hittawall.log for the offsets that could not be resolved."),
+        );
     }
 
     pub fn read_as<T: Pod + Default, P: TryFrom<T> + Default>(&self, address: usize) -> P {
@@ -116,9 +170,8 @@ impl Process {
             iov_len: buffer.len(),
         };
 
-        unsafe {
-            process_vm_readv(self.pid, &local_iov, 1, &remote_iov, 1, 0);
-        }
+        let read = unsafe { process_vm_readv(self.pid, &local_iov, 1, &remote_iov, 1, 0) } as usize;
+        self.record_read(read == buffer.len());
 
         buffer
     }
@@ -143,9 +196,8 @@ impl Process {
             iov_len: buffer.len(),
         };
 
-        unsafe {
-            process_vm_readv(self.pid, &local_iov, 1, &remote_iov, 1, 0);
-        }
+        let read = unsafe { process_vm_readv(self.pid, &local_iov, 1, &remote_iov, 1, 0) } as usize;
+        self.record_read(read == buffer.len());
 
         let mut result = vec![T::default(); count];
         let result_ptr = result.as_mut_ptr() as *mut u8;
@@ -204,27 +256,7 @@ impl Process {
     }
 
     pub fn scan(&self, pattern: &str, base_address: usize) -> Option<usize> {
-        let mut bytes = Vec::with_capacity(8);
-        let mut mask = Vec::with_capacity(8);
-
-        for token in pattern.split_whitespace() {
-            if token == "?" || token == "??" {
-                bytes.push(0x00);
-                mask.push(0x00);
-            } else if token.len() == 2 {
-                match u8::from_str_radix(token, 16) {
-                    Ok(b) => {
-                        bytes.push(b);
-                        mask.push(0xFF);
-                    }
-                    Err(_) => {
-                        utils::warn!("unrecognized pattern token \"{token}\" in pattern {pattern}");
-                    }
-                }
-            } else {
-                utils::warn!("unrecognized pattern token \"{token}\" in pattern {pattern}");
-            }
-        }
+        let (bytes, mask) = parse_pattern(pattern)?;
 
         let module = self.dump_module(base_address);
         if module.len() < 500 {
@@ -433,10 +465,49 @@ impl Process {
     }
 }
 
+/// Tokens are hex bytes or `?`/`??` wildcards. One bad token rejects the whole
+/// pattern: scanning for the shortened pattern finds the wrong address.
+fn parse_pattern(pattern: &str) -> Option<(Vec<u8>, Vec<u8>)> {
+    let mut bytes = Vec::with_capacity(8);
+    let mut mask = Vec::with_capacity(8);
+
+    for token in pattern.split_whitespace() {
+        match token {
+            "?" | "??" => {
+                bytes.push(0x00);
+                mask.push(0x00);
+            }
+            _ if token.len() == 2 => match u8::from_str_radix(token, 16) {
+                Ok(byte) => {
+                    bytes.push(byte);
+                    mask.push(0xFF);
+                }
+                Err(_) => {
+                    utils::warn!("unrecognized pattern token \"{token}\" in pattern {pattern}");
+                    return None;
+                }
+            },
+            _ => {
+                utils::warn!("unrecognized pattern token \"{token}\" in pattern {pattern}");
+                return None;
+            }
+        }
+    }
+
+    if bytes.is_empty() {
+        return None;
+    }
+    Some((bytes, mask))
+}
+
 fn scan_normal(bytes: &[u8], mask: &[u8], module: &[u8]) -> Option<usize> {
     let pattern_length = bytes.len();
+    if pattern_length == 0 || module.len() < pattern_length {
+        return None;
+    }
+    // a pattern flush with the end of the module is a match, not one past the end
     let stop_index = module.len() - pattern_length;
-    'outer: for i in 0..stop_index {
+    'outer: for i in 0..=stop_index {
         for j in 0..pattern_length {
             if mask[j] == 0xFF && module[i + j] != bytes[j] {
                 continue 'outer;
@@ -481,4 +552,60 @@ fn scan_simd(bytes: &[u8], mask: &[u8], module: &[u8]) -> Option<usize> {
     }
 
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ReadHealth, parse_pattern, scan_normal};
+
+    #[test]
+    fn scan_normal_finds_a_pattern_at_the_very_end() {
+        let module = [0x11, 0x22, 0x33, 0x44];
+        assert_eq!(
+            scan_normal(&[0x33, 0x44], &[0xFF, 0xFF], &module),
+            Some(2),
+            "pattern nam sat cuoi module phai tim duoc"
+        );
+    }
+
+    #[test]
+    fn scan_normal_finds_a_pattern_as_long_as_the_whole_module() {
+        let module = [0xABu8; 8];
+        assert_eq!(scan_normal(&[0xAB; 8], &[0xFF; 8], &module), Some(0));
+    }
+
+    #[test]
+    fn scan_normal_refuses_a_pattern_longer_than_the_module() {
+        assert_eq!(scan_normal(&[1, 2, 3], &[0xFF; 3], &[1, 2]), None);
+    }
+
+    #[test]
+    fn a_pattern_token_that_is_not_hex_rejects_the_whole_pattern() {
+        for broken in ["48 8B 05 XYZ", "48 8B 05 4G ??"] {
+            assert!(
+                parse_pattern(broken).is_none(),
+                "token loi trong {broken:?} khong duoc lam pattern ngan di"
+            );
+        }
+        let (bytes, mask) = parse_pattern("48 8B ?? 05").expect("pattern hop le");
+        assert_eq!(bytes, vec![0x48, 0x8B, 0x00, 0x05]);
+        assert_eq!(mask, vec![0xFF, 0xFF, 0x00, 0xFF]);
+    }
+
+    #[test]
+    fn a_read_streak_is_reported_once_and_a_success_clears_it() {
+        let health = ReadHealth::default();
+        for _ in 0..ReadHealth::LIMIT - 1 {
+            assert!(!health.record(false), "chua toi nguong thi chua bao");
+        }
+        assert!(health.record(false), "toi nguong phai bao mot lan");
+        for _ in 0..ReadHealth::LIMIT * 2 {
+            assert!(!health.record(false), "mot streak chi bao mot lan");
+        }
+        assert!(!health.record(true), "doc thanh cong khong bao gi");
+        for _ in 0..ReadHealth::LIMIT - 1 {
+            assert!(!health.record(false));
+        }
+        assert!(health.record(false), "streak moi thi bao lai");
+    }
 }

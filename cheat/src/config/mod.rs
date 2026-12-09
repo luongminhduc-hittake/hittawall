@@ -15,7 +15,6 @@ use crate::{
 pub mod application;
 pub mod files;
 pub mod hud;
-pub mod key;
 pub mod player;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -74,14 +73,22 @@ pub static CONFIG_PATH: LazyLock<PathBuf> = LazyLock::new(|| {
 });
 
 pub fn parse_config(path: &Path) -> Config {
-    files::load("config", path, |text| {
+    let mut config: Config = files::load("config", path, |text| {
         let config = toml::from_str(text).map_err(|err| err.to_string())?;
         if let Some(file_name) = path.file_name() {
             utils::info!("loaded config {:?}", file_name);
         }
         Ok(config)
-    })
+    });
+    // a hand edit must not be able to stop the app from starting: 1/0 fps is
+    // an infinite frame interval, which panics the clock
+    config.fps = config.fps.clamp(MIN_FPS, MAX_FPS);
+    config
 }
+
+/// The range the frame clock can survive. The gui offers a smaller one.
+pub const MIN_FPS: u32 = 1;
+pub const MAX_FPS: u32 = 1000;
 
 pub fn write_config(config: &Config, path: &Path) {
     files::store(
@@ -275,6 +282,40 @@ mod tests {
         files.sort();
 
         assert_eq!(files, vec![dir.join("a.toml"), dir.join("b.toml")]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_hand_edited_zero_fps_is_clamped_on_load() {
+        let dir = std::env::temp_dir().join(format!("hittawall-fps-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("scratch folder");
+        let path = dir.join("zero.toml");
+        std::fs::write(&path, "fps = 0\n").expect("scratch profile");
+
+        let config = super::parse_config(&path);
+
+        assert!(
+            config.fps >= 1,
+            "fps = 0 in a profile would panic the frame clock: got {}",
+            config.fps
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_silly_fps_is_clamped_on_load() {
+        let dir = std::env::temp_dir().join(format!("hittawall-fps-big-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("scratch folder");
+        let path = dir.join("big.toml");
+        std::fs::write(&path, "fps = 100000\n").expect("scratch profile");
+
+        let config = super::parse_config(&path);
+
+        assert!(
+            (1..=1000).contains(&config.fps),
+            "the frame clock must stay sane: got {}",
+            config.fps
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

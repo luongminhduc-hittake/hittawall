@@ -1,9 +1,6 @@
 use std::ops::Deref;
 
-use crate::cs2::{
-    CS2,
-    class::{life_state::LifeState, net_vec::NetworkVelocityVector},
-};
+use crate::cs2::{CS2, class::life_state::LifeState};
 use glam::{Mat4, Quat, Vec3};
 use shared::Team;
 
@@ -74,11 +71,6 @@ impl BaseEntity {
             Quat::IDENTITY
         };
         Mat4::from_scale_rotation_translation(Vec3::ONE, rotation, position)
-    }
-
-    #[allow(dead_code)]
-    pub fn velocity(&self, cs2: &CS2) -> Vec3 {
-        NetworkVelocityVector::read(cs2, self.handle + cs2.offsets.entity.velocity).to_vec()
     }
 }
 

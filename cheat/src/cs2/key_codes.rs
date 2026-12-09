@@ -1,4 +1,3 @@
-#![allow(unused)]
 use egui::{Key, Modifiers, PointerButton};
 use serde::{Deserialize, Serialize};
 use strum::EnumIter;
@@ -64,64 +63,6 @@ pub enum KeyCode {
 }
 
 impl KeyCode {
-    fn from_string(input: &str) -> Option<Self> {
-        Some(match input {
-            "Key0" => Self::Num0,
-            "Key1" => Self::Num1,
-            "Key2" => Self::Num2,
-            "Key3" => Self::Num3,
-            "Key4" => Self::Num4,
-            "Key5" => Self::Num5,
-            "Key6" => Self::Num6,
-            "Key7" => Self::Num7,
-            "Key8" => Self::Num8,
-            "Key9" => Self::Num9,
-            "KeyA" => Self::A,
-            "KeyB" => Self::B,
-            "KeyC" => Self::C,
-            "KeyD" => Self::D,
-            "KeyE" => Self::E,
-            "KeyF" => Self::F,
-            "KeyG" => Self::G,
-            "KeyH" => Self::H,
-            "KeyI" => Self::I,
-            "KeyJ" => Self::J,
-            "KeyK" => Self::K,
-            "KeyL" => Self::L,
-            "KeyM" => Self::M,
-            "KeyN" => Self::N,
-            "KeyO" => Self::O,
-            "KeyP" => Self::P,
-            "KeyQ" => Self::Q,
-            "KeyR" => Self::R,
-            "KeyS" => Self::S,
-            "KeyT" => Self::T,
-            "KeyU" => Self::U,
-            "KeyV" => Self::V,
-            "KeyW" => Self::W,
-            "KeyX" => Self::X,
-            "KeyY" => Self::Y,
-            "KeyZ" => Self::Z,
-            "Space" => Self::Space,
-            "Backspace" => Self::Backspace,
-            "Tab" => Self::Tab,
-            "Escape" => Self::Escape,
-            "Insert" => Self::Insert,
-            "Delete" => Self::Delete,
-            "Home" => Self::Home,
-            "End" => Self::End,
-            "MouseLeft" => KeyCode::MouseLeft,
-            "MouseRight" => KeyCode::MouseRight,
-            "MouseMiddle" => KeyCode::MouseMiddle,
-            "Mouse4" => KeyCode::Mouse4,
-            "Mouse5" => KeyCode::Mouse5,
-            "MouseWheelUp" => KeyCode::MouseWheelUp,
-            "MouseWheelDown" => KeyCode::MouseWheelDown,
-            "None" => KeyCode::None,
-            _ => return None,
-        })
-    }
-
     pub fn from_egui(key: Key) -> Option<Self> {
         Some(match key {
             Key::Num0 => Self::Num0,

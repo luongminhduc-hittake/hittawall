@@ -69,19 +69,6 @@ impl Player {
         }
     }
 
-    #[allow(unused)]
-    pub fn index(cs2: &CS2, index: usize) -> Option<Self> {
-        let controller = Self::get_client_entity(cs2, index)?;
-        let pawn_handle: i32 = cs2.process.read(controller + cs2.offsets.controller.pawn);
-        if pawn_handle == -1 {
-            return None;
-        }
-        Self::get_entity(cs2, pawn_handle).map(|pawn| Self {
-            controller,
-            pawn: BaseEntity::new(pawn),
-        })
-    }
-
     pub fn local_player(cs2: &CS2) -> Option<Self> {
         let controller = cs2.process.read(cs2.offsets.direct.local_player);
         if controller == 0 {
@@ -106,24 +93,6 @@ impl Player {
             controller,
             pawn: BaseEntity::new(pawn),
         })
-    }
-
-    pub fn get_client_entity(cs2: &CS2, index: usize) -> Option<usize> {
-        let bucket_index = index >> 9;
-        let index_in_bucket = index & 0x1FF;
-        let bucket_ptr: usize = cs2
-            .process
-            .read(cs2.offsets.interface.entity + 0x08 * bucket_index);
-        if bucket_ptr == 0 {
-            return None;
-        }
-        let entity = cs2
-            .process
-            .read(bucket_ptr + cs2.offsets.entity_identity.size * index_in_bucket);
-        if entity == 0 {
-            return None;
-        }
-        Some(entity)
     }
 
     fn get_entity(cs2: &CS2, handle: i32) -> Option<usize> {
@@ -292,24 +261,6 @@ impl Player {
 
     pub fn view_angles(&self, cs2: &CS2) -> Vec2 {
         cs2.process.read(*self.pawn + cs2.offsets.pawn.view_angles)
-    }
-
-    fn action_tracking_services(&self, cs2: &CS2) -> usize {
-        cs2.process
-            .read(self.controller + cs2.offsets.controller.action_tracking_services)
-    }
-
-    #[allow(dead_code)]
-    pub fn round_damage(&self, cs2: &CS2) -> Option<f32> {
-        let action_tracking_services = self.action_tracking_services(cs2);
-        if action_tracking_services == 0 {
-            return None;
-        }
-
-        Some(
-            cs2.process
-                .read(action_tracking_services + cs2.offsets.action_tracking.round_damage),
-        )
     }
 
     pub fn bone_visible(&self, cs2: &CS2, local_player: &Player, bone: u64) -> bool {

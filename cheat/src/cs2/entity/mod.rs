@@ -6,6 +6,11 @@ use crate::{
 pub mod base_entity;
 pub mod player;
 
+/// Index of a pawn in the entity list, or `None` for the "no entity" handle.
+fn pawn_index(handle: u32) -> Option<u64> {
+    Some(u64::from((handle & 0x7FFF).checked_sub(1)?))
+}
+
 impl CS2 {
     pub fn cache_entities(&mut self) {
         self.players.clear();
@@ -72,7 +77,11 @@ impl CS2 {
                     }
 
                     if player == *local_player {
-                        self.local_pawn_index = (handle as u64 & 0x7FFF) - 1;
+                        // the null handle has no index: subtracting one from it
+                        // wraps to u64::MAX and the spotted shift goes wild
+                        if let Some(index) = pawn_index(handle) {
+                            self.local_pawn_index = index;
+                        }
                     } else {
                         self.players.push(player);
                     }
@@ -82,5 +91,23 @@ impl CS2 {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pawn_index;
+
+    #[test]
+    fn the_null_handle_has_no_index() {
+        assert_eq!(pawn_index(0), None);
+        // bit 15 is the "high" flag: masked away, it leaves 0 as well
+        assert_eq!(pawn_index(0x8000), None);
+    }
+
+    #[test]
+    fn the_index_is_the_handle_minus_one() {
+        assert_eq!(pawn_index(1), Some(0));
+        assert_eq!(pawn_index(0x7FFF), Some(0x7FFE));
     }
 }

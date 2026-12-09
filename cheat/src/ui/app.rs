@@ -29,6 +29,13 @@ use crate::{
     },
 };
 
+/// How long one frame may take. Total on purpose: `fps` comes from a file the
+/// user can edit, and `1.0 / 0.0` is an infinite interval, which panics.
+fn frame_interval(fps: u32) -> Duration {
+    let fps = fps.clamp(crate::config::MIN_FPS, crate::config::MAX_FPS);
+    Duration::from_secs_f32(1.0 / fps as f32)
+}
+
 pub struct AppState {
     pub channel_game: Channel<GameMessage, UiMessage>,
     pub data: Arc<Mutex<Data>>,
@@ -210,7 +217,7 @@ impl App {
     }
 
     fn frame_duration(&self) -> Duration {
-        Duration::from_secs_f32(1.0 / self.state.config.fps as f32)
+        frame_interval(self.state.config.fps)
     }
 
     fn render_gui(&mut self) {
@@ -384,5 +391,31 @@ impl ApplicationHandler for App {
 
     fn exiting(&mut self, _event_loop: &winit::event_loop::ActiveEventLoop) {
         self.state.save_now();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::frame_interval;
+
+    #[test]
+    fn a_zero_fps_cannot_panic_the_frame_clock() {
+        assert_eq!(
+            frame_interval(0),
+            Duration::from_secs(1),
+            "0 fps means 1 fps, never 1/0 = inf"
+        );
+    }
+
+    #[test]
+    fn the_frame_clock_follows_the_fps_cap() {
+        assert_eq!(frame_interval(1), Duration::from_secs(1));
+        assert_eq!(frame_interval(240), Duration::from_secs_f32(1.0 / 240.0));
+        assert_eq!(
+            frame_interval(100_000),
+            Duration::from_secs_f32(1.0 / 1000.0)
+        );
     }
 }
