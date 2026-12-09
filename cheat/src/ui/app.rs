@@ -111,6 +111,11 @@ impl AppState {
             overlay_egui: None,
         }
     }
+
+    /// Escape closes whatever is on top and nothing else.
+    pub fn dismiss_top_popup(&mut self) -> bool {
+        self.popups.dismiss_top()
+    }
 }
 
 impl App {

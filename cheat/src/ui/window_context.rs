@@ -231,7 +231,7 @@ fn prep_ctx(ctx: &egui::Context, accent_color: egui::Color32) {
     });
 }
 
-fn gui_style(style: &mut Style, accent_color: egui::Color32) {
+pub(crate) fn gui_style(style: &mut Style, accent_color: egui::Color32) {
     style.interaction.selectable_labels = false;
     // only the places with room grow: block titles, headings, mono text
     for (text_style, font) in style.text_styles.iter_mut() {

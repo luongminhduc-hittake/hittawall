@@ -1,19 +1,13 @@
 use std::hash::Hash;
 
-use egui::{CollapsingHeader, Color32, DragValue, Event, Sense, Ui, Widget};
+use egui::{Color32, DragValue, Event, Ui, Widget};
 
 use crate::{cs2::key_codes::KeyCode, ui::color::Colors};
 
 /// Fixed label column, so every control in a tab lines up.
-const LABEL_WIDTH: f32 = 110.0;
+const LABEL_WIDTH: f32 = 150.0;
 /// Fixed width for numeric controls, so the digits line up too.
 const VALUE_WIDTH: f32 = 72.0;
-
-pub fn collapsing_open(ui: &mut Ui, title: &str, add_body: impl FnOnce(&mut Ui)) {
-    CollapsingHeader::new(title)
-        .default_open(true)
-        .show(ui, add_body);
-}
 
 pub fn scroll(ui: &mut Ui, id: &str, add_content: impl FnOnce(&mut Ui)) {
     egui::ScrollArea::vertical()
@@ -23,7 +17,7 @@ pub fn scroll(ui: &mut Ui, id: &str, add_content: impl FnOnce(&mut Ui)) {
 }
 
 pub fn checkbox(ui: &mut Ui, label: &str, value: &mut bool) -> bool {
-    ui.checkbox(value, label).changed()
+    row(ui, label, |ui| ui.checkbox(value, "")).changed()
 }
 
 pub fn drag(ui: &mut Ui, label: &str, drag: DragValue) -> bool {
@@ -54,21 +48,36 @@ pub fn row(
     label: &str,
     add: impl FnOnce(&mut Ui) -> egui::Response,
 ) -> egui::Response {
+    let column = label_column(ui, label);
     ui.horizontal(|ui| {
-        ui.add_sized([LABEL_WIDTH, 20.0], egui::Label::new(label).truncate());
+        ui.add_sized([column, 20.0], egui::Label::new(label));
         add(ui)
     })
     .inner
+}
+
+/// `LABEL_WIDTH` so the controls line up, but never narrower than the text: the
+/// font is user-selectable, and a label cut mid-word is worse than a ragged
+/// column.
+fn label_column(ui: &Ui, label: &str) -> f32 {
+    let font = ui.style().text_styles[&egui::TextStyle::Body].clone();
+    let text = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font, Color32::WHITE)
+        .size()
+        .x;
+    LABEL_WIDTH.max(text + 2.0)
 }
 
 /// Like `row`, greyed out with the reason on hover while the value does nothing.
 pub fn row_or_locked(
     ui: &mut Ui,
     live: bool,
+    label: &str,
     reason: &str,
     add: impl FnOnce(&mut Ui) -> egui::Response,
 ) -> egui::Response {
-    let response = ui.add_enabled_ui(live, |ui| row(ui, "", add)).inner;
+    let response = ui.add_enabled_ui(live, |ui| row(ui, label, add)).inner;
     if live {
         response
     } else {
@@ -90,6 +99,26 @@ pub fn color_row(ui: &mut Ui, label: &str, color: &mut Color32, hint: Option<&st
     changed
 }
 
+/// Just the combo box, no label: wrap it in `row` or `row_or_locked`.
+pub fn combo_widget<T: std::fmt::Display + strum::IntoEnumIterator + PartialEq>(
+    ui: &mut Ui,
+    id: &str,
+    value: &mut T,
+    changed: &mut bool,
+) -> egui::Response {
+    egui::ComboBox::new(id, "")
+        .selected_text(format!("{}", *value))
+        .show_ui(ui, |ui| {
+            for mode in T::iter() {
+                let text = format!("{}", mode);
+                if ui.selectable_value(value, mode, text).clicked() {
+                    *changed = true;
+                }
+            }
+        })
+        .response
+}
+
 pub fn combo_box<T: std::fmt::Display + strum::IntoEnumIterator + PartialEq>(
     ui: &mut Ui,
     id: &str,
@@ -97,55 +126,12 @@ pub fn combo_box<T: std::fmt::Display + strum::IntoEnumIterator + PartialEq>(
     value: &mut T,
 ) -> bool {
     let mut changed = false;
-    egui::ComboBox::new(id, label)
-        .selected_text(format!("{}", *value))
-        .show_ui(ui, |ui| {
-            for mode in T::iter() {
-                let text = format!("{}", mode);
-                if ui.selectable_value(value, mode, text).clicked() {
-                    changed = true;
-                }
-            }
-        });
-    changed
-}
-
-pub fn color_picker(ui: &mut Ui, label: &str, color: &mut Color32) -> bool {
-    let [mut r, mut g, mut b, mut a] = color.to_srgba_unmultiplied();
-    let res = ui
-        .horizontal(|ui| {
-            let (response, painter) =
-                ui.allocate_painter(ui.spacing().interact_size, Sense::hover());
-            painter.rect_filled(
-                response.rect,
-                ui.style().visuals.widgets.inactive.corner_radius,
-                *color,
-            );
-            let mut res = ui.add(DragValue::new(&mut r).prefix("r: "));
-            res = res.union(ui.add(DragValue::new(&mut g).prefix("g: ")));
-            res = res.union(ui.add(DragValue::new(&mut b).prefix("b: ")));
-            res = res.union(ui.add(DragValue::new(&mut a).prefix("a: ")));
-            ui.label(label);
-            res
-        })
-        .inner;
-
-    let changed = res.changed();
-    if changed {
-        *color = Color32::from_rgba_unmultiplied(r, g, b, a);
-    }
-
+    row(ui, label, |ui| combo_widget(ui, id, value, &mut changed));
     changed
 }
 
 pub fn keybind(ui: &mut Ui, id: &str, label: &str, keycode: &mut KeyCode) -> bool {
-    ui.horizontal(|ui| {
-        let res = ui.add(Keybind::new(keycode, id));
-        ui.label(label);
-        res
-    })
-    .inner
-    .changed()
+    row(ui, label, |ui| ui.add(Keybind::new(keycode, id))).changed()
 }
 
 pub struct Keybind<'gui> {
@@ -164,12 +150,11 @@ impl<'gui> Keybind<'gui> {
 
 impl<'gui> Widget for Keybind<'gui> {
     fn ui(self, ui: &mut Ui) -> egui::Response {
-        let listening_id = ui.make_persistent_id(self.id);
+        let keybind_id = ui.make_persistent_id(self.id);
 
-        let mut listening = {
-            let ctx = ui.ctx();
-            ctx.memory(|mem| mem.data.get_temp::<bool>(listening_id).unwrap_or(false))
-        };
+        // the owner slot outlives a frame (the button has to remember it waits
+        // for a key); the per-pass flag below is what the shell reads
+        let mut listening = capturing_keybind(ui.ctx()) == Some(keybind_id);
 
         let text = if listening {
             "...".to_string()
@@ -229,25 +214,63 @@ impl<'gui> Widget for Keybind<'gui> {
         }
 
         let ctx = ui.ctx();
-        set_keybind_capturing(ctx, listening);
-        ctx.memory_mut(|mem| mem.data.insert_temp(listening_id, listening));
+        if listening {
+            set_capturing_keybind(ctx, Some(keybind_id));
+        } else if capturing_keybind(ctx) == Some(keybind_id) {
+            set_capturing_keybind(ctx, None);
+        }
+        // published every pass on purpose: the shell clears the flag at the top
+        // of each frame, so a button that stops being drawn cannot leave the
+        // shell deaf to the tab keys
+        set_keybind_capturing(ctx, capturing_keybind(ctx).is_some());
 
         response
     }
 }
 
-fn capturing_id() -> egui::Id {
+fn capturing_flag_id() -> egui::Id {
     // Id::unique is a deterministic hash of the source: same id every frame
     egui::Id::unique("keybind_capturing")
 }
 
-/// `true` while a `Keybind` waits for a key, so tab shortcuts stay quiet.
-pub fn keybind_capturing(ctx: &egui::Context) -> bool {
-    ctx.data(|data| data.get_temp::<bool>(capturing_id()).unwrap_or(false))
+fn capturing_owner_id() -> egui::Id {
+    egui::Id::unique("keybind_capturing_owner")
 }
 
-fn set_keybind_capturing(ctx: &egui::Context, listening: bool) {
-    ctx.data_mut(|data| data.insert_temp(capturing_id(), listening));
+/// `true` while a `Keybind` waits for a key, so tab shortcuts stay quiet.
+///
+/// Published by the button during its own pass and cleared by the shell at the
+/// top of every frame: the flag never outlives the button being on screen.
+pub fn keybind_capturing(ctx: &egui::Context) -> bool {
+    ctx.data(|data| data.get_temp::<bool>(capturing_flag_id()).unwrap_or(false))
+}
+
+pub(crate) fn set_keybind_capturing(ctx: &egui::Context, capturing: bool) {
+    ctx.data_mut(|data| data.insert_temp(capturing_flag_id(), capturing));
+}
+
+/// The shell calls this once per frame, before the widgets run.
+pub(crate) fn clear_keybind_capturing(ctx: &egui::Context) {
+    ctx.data_mut(|data| data.remove::<bool>(capturing_flag_id()));
+}
+
+/// The button that waits for a key, if any. It outlives a frame on purpose.
+pub(crate) fn capturing_keybind(ctx: &egui::Context) -> Option<egui::Id> {
+    ctx.data(|data| {
+        data.get_temp::<Option<egui::Id>>(capturing_owner_id())
+            .flatten()
+    })
+}
+
+pub(crate) fn set_capturing_keybind(ctx: &egui::Context, keybind: Option<egui::Id>) {
+    ctx.data_mut(|data| data.insert_temp(capturing_owner_id(), keybind));
+}
+
+/// The shell is about to show another tab, which hides the button: a capture
+/// nobody can see must not keep eating keys.
+pub(crate) fn cancel_keybind_capture(ctx: &egui::Context) {
+    set_capturing_keybind(ctx, None);
+    clear_keybind_capturing(ctx);
 }
 
 pub fn open_url(url: &str) {
@@ -258,9 +281,11 @@ pub fn open_url(url: &str) {
 mod tests {
     use egui::DragValue;
 
+    use crate::cs2::key_codes::KeyCode;
+
     use super::{
-        LABEL_WIDTH, VALUE_WIDTH, drag, keybind_capturing, row, row_or_locked, section,
-        set_keybind_capturing,
+        Keybind, LABEL_WIDTH, VALUE_WIDTH, cancel_keybind_capture, clear_keybind_capturing, drag,
+        keybind_capturing, label_column, row, row_or_locked, section, set_keybind_capturing,
     };
 
     /// one headless egui pass, enough to lay widgets out and read their rects
@@ -311,6 +336,61 @@ mod tests {
         );
     }
 
+    /// Every label spec §4 puts in a row, so a label wider than the column is a bug
+    /// (it would be cut with an ellipsis in the middle of a word).
+    const SPEC_LABELS: [&str; 12] = [
+        "Show friendlies",
+        "Box (invisible)",
+        "Skeleton colour",
+        "Snapline colour",
+        "Max distance",
+        "Wall gap (u)",
+        "Line width",
+        "Radius gap",
+        "Health bar",
+        "Show overlay",
+        "Debug overlay",
+        "FPS cap",
+    ];
+
+    #[test]
+    fn no_label_of_spec_4_is_narrower_than_its_text() {
+        let ctx = egui::Context::default();
+        // the app's own font and text sizes: the defaults measure differently
+        crate::font::Font::JetBrainsMono.set(&ctx);
+        ctx.style_mut_of(egui::Theme::Dark, |style| {
+            crate::ui::window_context::gui_style(style, crate::ui::color::Colors::BLUE);
+        });
+        let mut too_tight = Vec::new();
+        let mut short_label_column = 0.0;
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let font = ui.style().text_styles[&egui::TextStyle::Body].clone();
+            for label in SPEC_LABELS {
+                let text = ui
+                    .painter()
+                    .layout_no_wrap(label.to_owned(), font.clone(), egui::Color32::WHITE)
+                    .size()
+                    .x;
+                let column = label_column(ui, label);
+                if column < text {
+                    too_tight.push(format!("{label:?} needs {text:.1}, got {column:.1}"));
+                }
+            }
+            short_label_column = label_column(ui, "Font");
+        });
+        output.textures_delta.clear();
+
+        assert!(
+            too_tight.is_empty(),
+            "labels would be cut mid-word: {}",
+            too_tight.join(", ")
+        );
+        assert_eq!(
+            short_label_column, LABEL_WIDTH,
+            "short labels must still share one column, or the controls stop lining up"
+        );
+    }
+
     #[test]
     fn locked_rows_disable_the_control() {
         let mut value = 5.0f32;
@@ -318,8 +398,11 @@ mod tests {
         let mut live = None;
         headless(|ui| {
             let mut add = |ui: &mut egui::Ui| ui.add(DragValue::new(&mut value));
-            locked = Some(row_or_locked(ui, false, "only used behind walls", &mut add).enabled());
-            live = Some(row_or_locked(ui, true, "", &mut add).enabled());
+            locked = Some(
+                row_or_locked(ui, false, "Line width", "only used behind walls", &mut add)
+                    .enabled(),
+            );
+            live = Some(row_or_locked(ui, true, "Line width", "", &mut add).enabled());
         });
 
         assert_eq!(locked, Some(false), "a locked row must not be editable");
@@ -347,10 +430,107 @@ mod tests {
         assert!(!keybind_capturing(&ctx), "nobody captures by default");
         set_keybind_capturing(&ctx, true);
         assert!(keybind_capturing(&ctx), "capturing must be visible");
-        set_keybind_capturing(&ctx, false);
+        clear_keybind_capturing(&ctx);
         assert!(
             !keybind_capturing(&ctx),
-            "the flag must clear when it stops"
+            "the shell must be able to forget a stale flag"
+        );
+    }
+
+    /// one pass with the given events; `add` decides what this pass draws
+    fn pass(ctx: &egui::Context, events: Vec<egui::Event>, add: impl FnMut(&mut egui::Ui)) {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(400.0, 200.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, add);
+        output.textures_delta.clear();
+    }
+
+    fn pointer(pos: egui::Pos2, pressed: bool) -> Vec<egui::Event> {
+        vec![egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        }]
+    }
+
+    fn key_of(key: egui::Key) -> Vec<egui::Event> {
+        vec![egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::default(),
+        }]
+    }
+
+    /// Click the keybind button, so it waits for a key.
+    fn start_capture(ctx: &egui::Context, keycode: &mut KeyCode) -> egui::Pos2 {
+        let mut rect = egui::Rect::NOTHING;
+        pass(ctx, vec![], |ui| {
+            rect = ui.add(Keybind::new(keycode, "hotkey")).rect;
+        });
+        let center = rect.center();
+        pass(ctx, pointer(center, true), |ui| {
+            ui.add(Keybind::new(keycode, "hotkey"));
+        });
+        pass(ctx, pointer(center, false), |ui| {
+            ui.add(Keybind::new(keycode, "hotkey"));
+        });
+        center
+    }
+
+    #[test]
+    fn a_capture_the_shell_cancels_does_not_come_back() {
+        let ctx = egui::Context::default();
+        let mut keycode = KeyCode::X;
+        start_capture(&ctx, &mut keycode);
+        assert!(
+            keybind_capturing(&ctx),
+            "clicking the keybind must start the capture"
+        );
+
+        // the shell moved to another tab: the button is no longer on screen
+        cancel_keybind_capture(&ctx);
+        assert!(!keybind_capturing(&ctx), "the shell cancelled the capture");
+
+        pass(&ctx, key_of(egui::Key::W), |ui| {
+            ui.add(Keybind::new(&mut keycode, "hotkey"));
+        });
+        assert!(
+            !keybind_capturing(&ctx),
+            "coming back to the tab must not re-arm the capture silently"
+        );
+        assert_eq!(
+            keycode,
+            KeyCode::X,
+            "the key pressed after the cancel belongs to the shell, not the hotkey"
+        );
+    }
+
+    #[test]
+    fn the_widget_publishes_its_capture_every_pass() {
+        let ctx = egui::Context::default();
+        let mut keycode = KeyCode::X;
+        start_capture(&ctx, &mut keycode);
+        assert!(keybind_capturing(&ctx));
+
+        // the shell drops the per-pass flag at the start of a frame; the button
+        // is still on screen, so it must publish again
+        clear_keybind_capturing(&ctx);
+        assert!(!keybind_capturing(&ctx));
+        pass(&ctx, vec![], |ui| {
+            ui.add(Keybind::new(&mut keycode, "hotkey"));
+        });
+        assert!(
+            keybind_capturing(&ctx),
+            "a visible capturing button must keep the flag up"
         );
     }
 }

@@ -104,32 +104,40 @@ pub fn delete_config(path: &Path) {
 }
 
 pub fn available_configs() -> Vec<PathBuf> {
-    let mut files = Vec::with_capacity(8);
-    let Ok(dir) = std::fs::read_dir::<&Path>(CONFIG_PATH.as_ref()) else {
-        return files;
-    };
+    configs_in(&CONFIG_PATH)
+}
 
-    for path in dir {
-        let Ok(file) = path else {
-            continue;
-        };
-        let Ok(file_type) = file.file_type() else {
-            continue;
-        };
-        if !file_type.is_file() {
-            continue;
+/// The profiles in `dir`. A folder that is gone or holds no profile gets one
+/// default back: the app must always have somewhere to write, and a folder
+/// deleted behind its back must not turn into an empty profile list.
+pub fn configs_in(dir: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::with_capacity(8);
+    if let Ok(entries) = std::fs::read_dir::<&Path>(dir) {
+        for path in entries {
+            let Ok(file) = path else {
+                continue;
+            };
+            let Ok(file_type) = file.file_type() else {
+                continue;
+            };
+            if !file_type.is_file() {
+                continue;
+            }
+            let file_name = file.file_name();
+            let Some(file_name) = file_name.to_str() else {
+                continue;
+            };
+            if !file_name.ends_with(".toml") {
+                continue;
+            }
+            files.push(file.path());
         }
-        let file_name = file.file_name();
-        let Some(file_name) = file_name.to_str() else {
-            continue;
-        };
-        if !file_name.ends_with(".toml") {
-            continue;
-        }
-        files.push(file.path())
+    } else {
+        // no folder, nothing to list: make one, so the default below can land
+        let _ = std::fs::create_dir_all(dir);
     }
     if files.is_empty() {
-        let path = CONFIG_PATH.join(DEFAULT_CONFIG_NAME);
+        let path = dir.join(DEFAULT_CONFIG_NAME);
         write_config(&Config::default(), &path);
         files.push(path);
     }
@@ -193,7 +201,7 @@ pub fn check_available(existing: &[PathBuf], name: &str) -> Result<(), NameError
 mod tests {
     use std::path::PathBuf;
 
-    use super::{NameError, check_available, normalize_name};
+    use super::{DEFAULT_CONFIG_NAME, NameError, check_available, configs_in, normalize_name};
 
     #[test]
     fn normalize_appends_the_toml_extension() {
@@ -223,5 +231,50 @@ mod tests {
         );
         assert_eq!(check_available(&existing, "other.toml"), Ok(()));
         assert!(!NameError::Exists.message().is_empty());
+    }
+
+    fn scratch_dir(name: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("hittawall-configs-{}-{name}", std::process::id()))
+    }
+
+    #[test]
+    fn a_deleted_config_folder_gets_a_default_profile_back() {
+        let dir = scratch_dir("missing");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let files = configs_in(&dir);
+
+        assert_eq!(files, vec![dir.join(DEFAULT_CONFIG_NAME)]);
+        assert!(
+            dir.join(DEFAULT_CONFIG_NAME).try_exists().expect("fs"),
+            "the folder and a default profile must exist again"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_empty_config_folder_gets_one_default_profile() {
+        let dir = scratch_dir("empty");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch folder");
+
+        assert_eq!(configs_in(&dir), vec![dir.join(DEFAULT_CONFIG_NAME)]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_config_folder_lists_only_toml_files() {
+        let dir = scratch_dir("mixed");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch folder");
+        std::fs::write(dir.join("a.toml"), "").expect("scratch profile");
+        std::fs::write(dir.join("b.toml"), "").expect("scratch profile");
+        std::fs::write(dir.join("notes.txt"), "").expect("scratch file");
+
+        let mut files = configs_in(&dir);
+        files.sort();
+
+        assert_eq!(files, vec![dir.join("a.toml"), dir.join("b.toml")]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

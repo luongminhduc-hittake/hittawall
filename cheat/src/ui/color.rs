@@ -4,6 +4,12 @@ use std::sync::LazyLock;
 use egui::Color32;
 use serde::{Deserialize, Serialize};
 
+/// Put `color` into the ui style. Every path that swaps the loaded config calls
+/// this, so the accent on screen always belongs to the config in memory.
+pub fn apply_accent(ctx: &egui::Context, color: Color32) {
+    ctx.global_style_mut(|style| style.visuals.selection.bg_fill = color);
+}
+
 pub struct Colors;
 
 impl Colors {

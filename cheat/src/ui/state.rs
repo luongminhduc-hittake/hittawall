@@ -45,11 +45,38 @@ pub struct Popups {
     pub errors: Vec<AppError>,
 }
 
+impl Popups {
+    /// Close the popup that is on top: errors first, the debug warning second.
+    /// Returns `false` when there was nothing to close, so the caller can tell
+    /// "escape did nothing" from "escape closed something". It never closes
+    /// the app: the window button owns that.
+    pub fn dismiss_top(&mut self) -> bool {
+        if !self.errors.is_empty() {
+            self.errors.remove(0);
+            return true;
+        }
+        if self.debug {
+            self.debug = false;
+            return true;
+        }
+        false
+    }
+}
+
+/// A decision that throws work away, so it asks first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Confirm {
+    Delete(PathBuf),
+    Reset,
+}
+
 pub struct ConfigFiles {
     pub app_config: ApplicationConfig,
     pub current: PathBuf,
     pub available: Vec<PathBuf>,
     pub new_name: String,
+    pub rename_to: Option<String>,
+    pub confirm: Option<Confirm>,
 }
 
 impl ConfigFiles {
@@ -59,6 +86,8 @@ impl ConfigFiles {
             current: CONFIG_PATH.join(config_name),
             available: available_configs(),
             new_name: String::new(),
+            rename_to: None,
+            confirm: None,
         }
     }
 }
@@ -70,6 +99,29 @@ mod tests {
     use super::should_flush;
 
     const THROTTLE: Duration = Duration::from_millis(250);
+
+    #[test]
+    fn escape_closes_the_top_popup_only() {
+        use crate::error::AppError;
+
+        let mut popups = super::Popups {
+            debug: true,
+            errors: vec![AppError::new(
+                "first".to_owned(),
+                "first".to_owned(),
+                "first".to_owned(),
+            )],
+        };
+
+        assert!(popups.dismiss_top(), "the error on top goes first");
+        assert!(popups.errors.is_empty());
+        assert!(popups.debug, "the debug warning is still there");
+
+        assert!(popups.dismiss_top(), "then the debug warning");
+        assert!(!popups.debug);
+
+        assert!(!popups.dismiss_top(), "nothing left to close");
+    }
 
     #[test]
     fn clean_state_never_flushes() {

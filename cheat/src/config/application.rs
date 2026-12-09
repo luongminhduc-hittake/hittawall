@@ -30,7 +30,6 @@ pub fn read_app_config() -> ApplicationConfig {
     })
 }
 
-#[allow(dead_code)]
 pub fn write_app_config(config: &ApplicationConfig) {
     files::store(
         "application settings",
