@@ -96,6 +96,48 @@ impl PlayerConfig {
     }
 }
 
+/// Which esp controls the overlay actually reads for the current config.
+/// One source for the GUI: `false` means "this value has no effect right now".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Availability {
+    pub box_mode: bool,
+    pub box_invisible_color: bool,
+    pub health_bar: bool,
+    pub armor_bar: bool,
+    pub skeleton: bool,
+    pub head_circle: bool,
+    pub skeleton_color: bool,
+    pub snaplines: bool,
+    pub snapline_anchor: bool,
+    pub snapline_color: bool,
+    pub max_distance: bool,
+    pub wall_gap: bool,
+}
+
+impl PlayerConfig {
+    pub fn availability(&self) -> Availability {
+        let behind_wall = self.visibility == VisibilityMode::BehindWall;
+        let draws_box = self.draw_box != DrawMode::None;
+        let draws_skeleton = self.draw_skeleton != DrawMode::None;
+        let draws_snaplines = self.snaplines != SnaplineMode::None;
+
+        Availability {
+            box_mode: draws_box,
+            box_invisible_color: self.draw_box == DrawMode::Color,
+            health_bar: !behind_wall,
+            armor_bar: !behind_wall,
+            skeleton: !behind_wall,
+            head_circle: !behind_wall,
+            skeleton_color: draws_skeleton && !behind_wall,
+            snaplines: !behind_wall,
+            snapline_anchor: draws_snaplines && !behind_wall,
+            snapline_color: self.snaplines == SnaplineMode::Color && !behind_wall,
+            max_distance: !behind_wall,
+            wall_gap: behind_wall,
+        }
+    }
+}
+
 impl Default for PlayerConfig {
     fn default() -> Self {
         Self {
@@ -259,6 +301,100 @@ snaplines = "PlayerColor"
             !config.behind_wall_shown(0),
             "tat do day khong bien nguoi dang lo thanh bi che"
         );
+    }
+
+    #[test]
+    fn behind_wall_leaves_only_the_box_and_the_gap() {
+        let available = PlayerConfig {
+            visibility: VisibilityMode::BehindWall,
+            ..Default::default()
+        }
+        .availability();
+        assert!(!available.max_distance, "BehindWall ignores max_distance");
+        assert!(
+            available.wall_gap,
+            "wall_gap only means anything in this mode"
+        );
+        assert!(!available.health_bar && !available.armor_bar);
+        assert!(!available.skeleton && !available.head_circle && !available.snaplines);
+        assert!(available.box_mode);
+    }
+
+    #[test]
+    fn other_visibility_modes_keep_the_range_and_drop_the_gap() {
+        for visibility in [
+            VisibilityMode::All,
+            VisibilityMode::VisibleOnly,
+            VisibilityMode::InvisibleOnly,
+        ] {
+            let available = PlayerConfig {
+                visibility: visibility.clone(),
+                ..Default::default()
+            }
+            .availability();
+            assert!(
+                available.max_distance,
+                "{visibility:?} still uses max_distance"
+            );
+            assert!(!available.wall_gap, "{visibility:?} does not use wall_gap");
+            assert!(available.snaplines);
+        }
+    }
+
+    #[test]
+    fn colours_are_only_offered_where_the_overlay_reads_them() {
+        let health = PlayerConfig {
+            draw_box: DrawMode::Health,
+            ..Default::default()
+        };
+        assert!(
+            !health.availability().box_invisible_color,
+            "Health only reads the alpha of box_visible"
+        );
+        assert!(health.availability().box_mode);
+
+        let no_box = PlayerConfig {
+            draw_box: DrawMode::None,
+            ..Default::default()
+        };
+        assert!(!no_box.availability().box_mode);
+
+        let color = PlayerConfig {
+            draw_box: DrawMode::Color,
+            ..Default::default()
+        };
+        assert!(color.availability().box_invisible_color);
+
+        let no_skeleton = PlayerConfig {
+            draw_skeleton: DrawMode::None,
+            ..Default::default()
+        };
+        assert!(!no_skeleton.availability().skeleton_color);
+
+        let color_snapline = PlayerConfig {
+            snaplines: SnaplineMode::Color,
+            ..Default::default()
+        };
+        assert!(color_snapline.availability().snapline_color);
+        assert!(color_snapline.availability().snapline_anchor);
+
+        for mode in [SnaplineMode::Health, SnaplineMode::Distance] {
+            let config = PlayerConfig {
+                snaplines: mode.clone(),
+                ..Default::default()
+            };
+            assert!(
+                !config.availability().snapline_color,
+                "{mode:?} computes its own colour"
+            );
+        }
+
+        let no_snapline = PlayerConfig {
+            snaplines: SnaplineMode::None,
+            ..Default::default()
+        };
+        assert!(!no_snapline.availability().snapline_anchor);
+        assert!(!no_snapline.availability().snapline_color);
     }
 
     #[test]

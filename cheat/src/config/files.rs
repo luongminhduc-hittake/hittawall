@@ -102,7 +102,7 @@ pub fn store(kind: &str, path: &Path, contents: Result<String, String>) {
     error::resolve(&serialize_id);
 
     let write_id = format!("write:{}", path.display());
-    match std::fs::write(path, contents) {
+    match write_atomically(path, &contents) {
         Ok(()) => error::resolve(&write_id),
         Err(err) => {
             let folder = path.parent().unwrap_or(path).display();
@@ -118,5 +118,65 @@ pub fn store(kind: &str, path: &Path, contents: Result<String, String>) {
                 .fix("If the folder was created while running as root, change its owner with `chown`."),
             );
         }
+    }
+}
+
+/// Write next to the target and rename over it: a crash leaves either the old or
+/// the new file, never half of one.
+fn write_atomically(path: &Path, contents: &str) -> std::io::Result<()> {
+    // same folder as the target: rename across filesystems fails with EXDEV
+    let tmp = path.with_extension(format!("toml.tmp.{}", std::process::id()));
+    std::fs::write(&tmp, contents)?;
+    match std::fs::rename(&tmp, path) {
+        Ok(()) => Ok(()),
+        Err(err) => {
+            let _ = std::fs::remove_file(&tmp);
+            Err(err)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::store;
+
+    /// one directory per file name: the two tests run in parallel threads
+    fn scratch(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("hittawall-test-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("must create the scratch folder");
+        dir.join(name)
+    }
+
+    // "killed mid-write leaves a whole file" cannot be unit-tested: there is no
+    // way to interrupt at exactly the right moment. The two contracts below are
+    // the whole testable part.
+
+    #[test]
+    fn store_replaces_the_file_and_leaves_no_tmp() {
+        let path = scratch("profile.toml");
+        store("config", &path, Ok("a = 1\n".to_owned()));
+        store("config", &path, Ok("a = 2\n".to_owned()));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "a = 2\n");
+
+        let leftovers: Vec<_> = std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "leftover temp files: {leftovers:?}");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn store_leaves_the_old_file_alone_when_serializing_fails() {
+        let path = scratch("kept.toml");
+        store("config", &path, Ok("a = 1\n".to_owned()));
+        store("config", &path, Err("bang".to_owned()));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "a = 1\n");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 }

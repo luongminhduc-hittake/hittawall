@@ -135,3 +135,93 @@ pub fn available_configs() -> Vec<PathBuf> {
     }
     files
 }
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum NameError {
+    Empty,
+    TooLong,
+    InvalidCharacter,
+    Exists,
+}
+
+impl NameError {
+    pub fn message(&self) -> &'static str {
+        match self {
+            Self::Empty => "enter a name",
+            Self::TooLong => "name is too long",
+            Self::InvalidCharacter => "use letters, digits, spaces, - and _ only",
+            Self::Exists => "a profile with that name exists",
+        }
+    }
+}
+
+/// Trim, validate, append `.toml`. `Err` means the disk is never touched.
+pub fn normalize_name(input: &str) -> Result<String, NameError> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return Err(NameError::Empty);
+    }
+    // before the extension is appended: ".." must not become "...toml"
+    if trimmed.contains(['/', '\\', '\0']) || trimmed == "." || trimmed == ".." {
+        return Err(NameError::InvalidCharacter);
+    }
+    let name = if trimmed.ends_with(".toml") {
+        trimmed.to_owned()
+    } else {
+        format!("{trimmed}.toml")
+    };
+    if name.len() > 64 {
+        return Err(NameError::TooLong);
+    }
+    if Path::new(&name).file_name().and_then(|file| file.to_str()) != Some(name.as_str()) {
+        return Err(NameError::InvalidCharacter);
+    }
+    Ok(name)
+}
+
+pub fn check_available(existing: &[PathBuf], name: &str) -> Result<(), NameError> {
+    if existing
+        .iter()
+        .any(|path| path.file_name().and_then(|file| file.to_str()) == Some(name))
+    {
+        return Err(NameError::Exists);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::{NameError, check_available, normalize_name};
+
+    #[test]
+    fn normalize_appends_the_toml_extension() {
+        assert_eq!(normalize_name(" mains ").unwrap(), "mains.toml");
+        assert_eq!(normalize_name("mains.toml").unwrap(), "mains.toml");
+    }
+
+    #[test]
+    fn normalize_rejects_names_that_could_escape_the_config_folder() {
+        assert_eq!(normalize_name("   "), Err(NameError::Empty));
+        for bad in ["../evil", "a/b", "a\\b", "..", "."] {
+            assert_eq!(
+                normalize_name(bad),
+                Err(NameError::InvalidCharacter),
+                "{bad}"
+            );
+        }
+        assert_eq!(normalize_name(&"x".repeat(65)), Err(NameError::TooLong));
+    }
+
+    #[test]
+    fn check_available_reports_existing_profiles() {
+        let existing = vec![PathBuf::from("/cfg/mains.toml")];
+        assert_eq!(
+            check_available(&existing, "mains.toml"),
+            Err(NameError::Exists)
+        );
+        assert_eq!(check_available(&existing, "other.toml"), Ok(()));
+        assert!(!NameError::Exists.message().is_empty());
+    }
+}

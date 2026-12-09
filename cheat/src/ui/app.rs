@@ -116,7 +116,7 @@ impl AppState {
 impl App {
     pub fn new(channel_game: Channel<GameMessage, UiMessage>, data: Arc<Mutex<Data>>) -> Self {
         let state = AppState::new(channel_game, data);
-        let ret = Self {
+        let mut ret = Self {
             gui: None,
             overlay: None,
             next_frame_time: Instant::now() + Duration::from_millis(16),
@@ -310,7 +310,10 @@ impl ApplicationHandler for App {
         }
 
         match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::CloseRequested => {
+                self.state.save_now();
+                event_loop.exit()
+            }
             WindowEvent::Resized(new_size) => {
                 if is_gui {
                     let Some(gui) = self.gui.as_mut() else { return };
@@ -374,5 +377,7 @@ impl ApplicationHandler for App {
         }
     }
 
-    fn exiting(&mut self, _event_loop: &winit::event_loop::ActiveEventLoop) {}
+    fn exiting(&mut self, _event_loop: &winit::event_loop::ActiveEventLoop) {
+        self.state.save_now();
+    }
 }

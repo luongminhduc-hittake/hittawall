@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use egui::{Align, Ui};
 use shared::Data;
@@ -9,6 +9,7 @@ use crate::{
     ui::{
         app::{App, AppState},
         color::Colors,
+        state::{SAVE_THROTTLE, should_flush},
         window_context::WindowContext,
     },
 };
@@ -28,9 +29,21 @@ pub enum Tab {
 }
 
 impl AppState {
-    pub fn send_config_game(&self) {
+    /// Hand the config to the game right away, write it to disk at most every
+    /// `SAVE_THROTTLE`. The places that must not lose the last change (leaving
+    /// the app) call `save_now`.
+    pub fn send_config_game(&mut self) {
         self.send_message_game(GameMessage::Config(Box::new(self.config.clone())));
-        self.save();
+        self.gui_state.dirty = true;
+        let now = Instant::now();
+        if should_flush(
+            self.gui_state.dirty,
+            self.gui_state.last_save,
+            now,
+            SAVE_THROTTLE,
+        ) {
+            self.save_now();
+        }
     }
 
     pub fn send_message_game(&self, message: GameMessage) {
@@ -39,8 +52,10 @@ impl AppState {
         }
     }
 
-    fn save(&self) {
+    pub fn save_now(&mut self) {
         write_config(&self.config, &self.config_files.current);
+        self.gui_state.dirty = false;
+        self.gui_state.last_save = Some(Instant::now());
     }
 
     pub(crate) fn gui(&mut self, ui: &mut Ui) {
