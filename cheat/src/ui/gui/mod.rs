@@ -27,6 +27,10 @@ pub enum Tab {
     Config,
 }
 
+/// How wide the sidebar is. One number: the panel takes it, and the layout tests
+/// that measure the tab use it to tell the panel's text from the sidebar's.
+pub(crate) const SIDEBAR_WIDTH: f32 = 170.0;
+
 impl Tab {
     pub fn all() -> [Tab; 3] {
         [Tab::Esp, Tab::Appearance, Tab::Config]
@@ -140,7 +144,7 @@ impl AppState {
         helpers::clear_keybind_capturing(ui.ctx());
 
         egui::Panel::left("sidebar")
-            .exact_size(170.0)
+            .exact_size(SIDEBAR_WIDTH)
             .resizable(false)
             .show(ui, |ui| {
                 ui.add_space(8.0);

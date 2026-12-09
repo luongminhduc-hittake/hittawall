@@ -11,16 +11,17 @@ const VALUE_WIDTH: f32 = 72.0;
 /// Distance between two rows. Owned by the row, not by the widget: a checkbox
 /// and a combo have different heights, and letting that set the rhythm makes a
 /// card look like it was assembled from parts.
-const ROW_PITCH: f32 = 28.0;
+pub(crate) const ROW_PITCH: f32 = 28.0;
 
 /// One line of the grid inside a card: two settings side by side, so a tab of
 /// twelve settings is six lines instead of twelve.
 ///
 /// The line is owned by the card, not by a container the caller has to open: the
 /// rows find it through [`LINES`], and the first row of a line takes the left
-/// cell and the second one the right. A row that may not sit next to another
-/// (`wide_row`, and every row that prints a note under itself) closes the line
-/// first, so a note is never read as belonging to the setting beside it.
+/// cell and the second one the right. Only a row that may not sit next to
+/// another (`wide_row`) closes the line first: everything a row has to say is
+/// written at the foot of the card (see [`notes`]), never under the row, so a
+/// note can never be read as belonging to the setting beside it.
 #[derive(Clone, Copy)]
 struct Line {
     /// x of the card's left edge, and how wide one cell is
@@ -72,6 +73,11 @@ thread_local! {
     /// own (the layout tests here draw single rows).
     static LINES: std::cell::RefCell<Vec<Line>> =
         const { std::cell::RefCell::new(Vec::new()) };
+
+    /// What the dead rows of each card have to say, innermost last, as
+    /// `(label, reason)`. A stack for the same reason as [`LINES`].
+    static NOTES: std::cell::RefCell<Vec<Vec<(String, String)>>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// The open line of the innermost card, if there is one.
@@ -81,6 +87,56 @@ fn line() -> Option<Line> {
 
 fn with_line<T>(change: impl FnOnce(&mut Line) -> T) -> Option<T> {
     LINES.with(|lines| lines.borrow_mut().last_mut().map(change))
+}
+
+/// Say why a row of this card is dead. Kept for the foot of the card instead of
+/// being printed under the row: a note under the left cell of a line reads as a
+/// note about the right one, and a row that prints something cannot be paired
+/// with anything, while a row that stays quiet can.
+///
+/// A card always gives its rows a foot. A row drawn outside one has nowhere to
+/// put its reason, and the reason is the only copy - a hover is not a place to
+/// keep it, an overlay mouse may never pass over the control. So that case is
+/// not silent: the reason goes under the row, the way it used to, and a debug
+/// build refuses it outright, which is where the mistake is caught.
+fn note(ui: &mut Ui, label: &str, reason: &str) {
+    let collected = NOTES.with(|notes| match notes.borrow_mut().last_mut() {
+        Some(notes) => {
+            notes.push((label.to_owned(), reason.to_owned()));
+            true
+        }
+        None => false,
+    });
+    if collected {
+        return;
+    }
+
+    section_hint(ui, &format!("{label}: {reason}"));
+    debug_assert!(
+        false,
+        "{label} is dead outside a card: every card writes the reason of its own rows, \
+         so a dead row belongs inside `section`"
+    );
+}
+
+/// The dead rows of this card, one line per reason: every name that does not
+/// work, and the reason once instead of once per row.
+///
+/// Written at the foot of the card on purpose. The reason is still readable
+/// without a hover (an overlay mouse may never pass over these controls at
+/// all), and the rows it talks about keep their place in the grid.
+fn notes(ui: &mut Ui, notes: Vec<(String, String)>) {
+    // the order the rows were drawn in, so the names read down the card
+    let mut groups: Vec<(String, Vec<String>)> = Vec::new();
+    for (label, reason) in notes {
+        match groups.iter().position(|(group, _)| *group == reason) {
+            Some(index) => groups[index].1.push(label),
+            None => groups.push((reason, vec![label])),
+        }
+    }
+    for (reason, labels) in groups {
+        section_hint(ui, &format!("{}: {reason}", labels.join(", ")));
+    }
 }
 
 pub fn scroll(ui: &mut Ui, id: &str, add_content: impl FnOnce(&mut Ui)) {
@@ -128,8 +184,15 @@ pub fn section(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
             // the card owns the lines its body fills, and closes the last one
             // itself: the card's height must include a line the body left open
             LINES.with(|lines| lines.borrow_mut().push(Line::new(ui)));
+            NOTES.with(|notes| notes.borrow_mut().push(Vec::new()));
             body(ui);
             close_line(ui);
+            // and it owns what its dead rows have to say: written once, here at
+            // its foot, after every row and before the card's own border
+            let dead = NOTES
+                .with(|notes| notes.borrow_mut().pop())
+                .unwrap_or_default();
+            notes(ui, dead);
             LINES.with(|lines| lines.borrow_mut().pop());
         });
     ui.add_space(8.0);
@@ -155,10 +218,10 @@ pub fn row(
 
 /// A row that owns the whole line, whatever the card has room for.
 ///
-/// The composite rows use it: a control wider than a cell (a combo whose values
-/// are read, a text field) and every row that prints something under itself. A
-/// note under the left cell of a line would be read as a note about the right
-/// one, so those rows are never paired.
+/// The composite rows use it: a control wider than a cell (a keybind whose name
+/// is as long as the keyboard, a text field). Nothing else does: a row with
+/// something to say keeps its line and says it at the foot of the card, so it
+/// still pairs with the row beside it.
 pub fn wide_row(
     ui: &mut Ui,
     label: &str,
@@ -350,8 +413,12 @@ fn combo_needed<T: std::fmt::Display + strum::IntoEnumIterator>(ui: &Ui) -> f32 
         .fold(0.0, f32::max)
 }
 
-/// Like `row`, greyed out while the value does nothing. The reason is printed
-/// under the row: in an overlay the mouse may never pass over it.
+/// Like `row`, greyed out while the value does nothing.
+///
+/// The row keeps its place in the grid: the reason it is dead is collected with
+/// the card's other notes (see [`notes`]) and printed once at its foot, so six
+/// dead rows cost three lines and not twelve. The hover keeps saying it for the
+/// row itself.
 pub fn row_or_locked(
     ui: &mut Ui,
     live: bool,
@@ -381,7 +448,7 @@ pub fn combo_box_or_locked<T: std::fmt::Display + strum::IntoEnumIterator + Part
     changed
 }
 
-/// A row that prints why it is dead, drawn with the width its control needs.
+/// A row that is dead right now, drawn with the width its control needs.
 fn locked_place(
     ui: &mut Ui,
     live: bool,
@@ -390,13 +457,13 @@ fn locked_place(
     needed: f32,
     add: impl FnOnce(&mut Ui) -> egui::Response,
 ) -> egui::Response {
-    // a dead row owns the whole line: the reason is printed under it, and under
-    // the left cell of a pair it would be read as the reason for the right one
-    let response = place(ui, label, needed, add, !live, live);
+    // a dead row is laid out like a live one: the reason is not under it any
+    // more, so nothing stops it from sharing its line
+    let response = place(ui, label, needed, add, false, live);
     if live {
         return response;
     }
-    section_hint(ui, reason);
+    note(ui, label, reason);
     response.on_disabled_hover_text(reason)
 }
 
@@ -426,20 +493,21 @@ pub fn text_field(ui: &mut Ui, text: &mut String) -> egui::Response {
 }
 
 /// A colour as one clickable swatch (hex + picker + copy) instead of r/g/b/a fields.
+///
+/// A `hint` about what the value means is collected with the card's notes and
+/// printed at its foot, so the row can keep sharing its line.
 pub fn color_row(ui: &mut Ui, label: &str, color: &mut Color32, hint: Option<&str>) -> bool {
-    // a row that prints the hint owns the whole line, for the same reason a
-    // locked row does: the note must not sit under the setting beside it
     let changed = place(
         ui,
         label,
         VALUE_WIDTH,
         |ui| ui.color_edit_button_srgba(color),
-        hint.is_some(),
+        false,
         true,
     )
     .changed();
     if let Some(hint) = hint {
-        section_hint(ui, hint);
+        note(ui, label, hint);
     }
     changed
 }
@@ -947,45 +1015,49 @@ mod tests {
         );
     }
 
-    /// A row that says so owns the whole line, and so does one that prints a note
-    /// under itself: the note must not be read as a note about the setting beside
-    /// it.
+    /// A dead row is laid out like a live one, so the grid of a card does not
+    /// break where a mode turns a row off: it pairs with the row beside it, and
+    /// what it has to say is written once at the foot of the card.
     #[test]
-    fn a_row_that_owns_the_line_is_never_paired() {
+    fn a_dead_row_pairs_and_says_why_at_the_foot_of_the_card() {
+        let mut live = false;
         let output = painted(600.0, |ui| {
             section(ui, "box", |ui| {
-                row(ui, "Box", |ui| ui.checkbox(&mut true, ""));
+                row(ui, "Box", |ui| ui.checkbox(&mut live, ""));
                 row_or_locked(ui, false, "Health bar", "not used here", |ui| {
-                    ui.checkbox(&mut true, "")
+                    ui.checkbox(&mut live, "")
                 });
-                row(ui, "Armor bar", |ui| ui.checkbox(&mut true, ""));
+                row(ui, "Armor bar", |ui| ui.checkbox(&mut live, ""));
             });
         });
         let rect = |label: &str| {
             painted_text_rect(&output, label).unwrap_or_else(|| panic!("{label} must be painted"))
         };
         let (boxed, health, armor) = (rect("Box"), rect("Health bar"), rect("Armor bar"));
-        let reason = rect("not used here");
+        let reason = rect("Health bar: not used here");
 
         assert!(
-            (health.min.x - boxed.min.x).abs() < 1.0,
-            "the dead row starts at {:.1}, not at the card's edge {:.1}",
+            (health.min.y - boxed.min.y).abs() < 0.5,
+            "the dead row is at {:.1} and the row before it at {:.1}: they must share one line",
+            health.min.y,
+            boxed.min.y
+        );
+        assert!(
+            health.min.x > boxed.max.x,
+            "the dead row starts at {:.1}, over the row before it ending at {:.1}",
             health.min.x,
-            boxed.min.x
+            boxed.max.x
         );
         assert!(
-            health.min.y > boxed.max.y,
-            "the dead row is on the line of the row before it"
+            reason.min.y > health.max.y && armor.min.y < reason.min.y,
+            "the reason at {reason:?} must be under every row of the card, not after one of them"
         );
+        let card = painted_fill_rect(&output, card_fill()).expect("the card");
         assert!(
-            reason.min.y >= health.max.y && reason.max.x <= health.max.x.max(armor.max.x),
-            "the reason at {reason:?} is not under its own row {health:?}"
-        );
-        assert!(
-            armor.min.y > reason.max.y,
-            "the row after the reason starts at {:.1}, over the note ending at {:.1}",
-            armor.min.y,
-            reason.max.y
+            reason.max.y < card.max.y,
+            "the reason ends at {:.1}, past the card's own border at {:.1}",
+            reason.max.y,
+            card.max.y
         );
     }
 
@@ -1050,18 +1122,119 @@ mod tests {
         );
     }
 
+    /// The reason a row is dead is on screen, without a hover: an overlay mouse
+    /// may never pass over the control at all. Written once for the whole card,
+    /// with every name it covers, and never repeated row by row.
     #[test]
-    fn a_locked_row_prints_its_reason_inline() {
+    fn a_dead_row_says_why_once_at_the_foot_of_the_card() {
         let mut value = false;
         let output = painted(600.0, |ui| {
-            row_or_locked(ui, false, "Health bar", "not used here", |ui| {
-                ui.checkbox(&mut value, "")
+            section(ui, "box", |ui| {
+                row_or_locked(ui, false, "Health bar", "not used here", |ui| {
+                    ui.checkbox(&mut value, "")
+                });
+                row_or_locked(ui, false, "Armor bar", "not used here", |ui| {
+                    ui.checkbox(&mut value, "")
+                });
             });
         });
         let texts = painted_texts(&output);
+        let note = "Health bar, Armor bar: not used here";
+        assert_eq!(
+            texts.iter().filter(|text| *text == note).count(),
+            1,
+            "one line must name both dead rows; painted: {texts:?}"
+        );
         assert!(
-            texts.iter().any(|text| text == "not used here"),
-            "the reason must be painted under the row; painted: {texts:?}"
+            !texts.iter().any(|text| text == "not used here"),
+            "the reason is repeated row by row instead of written once: {texts:?}"
+        );
+    }
+
+    /// A card with nothing dead writes nothing: no note line, and no empty line
+    /// where one would go.
+    #[test]
+    fn a_card_with_no_dead_row_writes_no_note() {
+        let mut value = false;
+        let output = painted(600.0, |ui| {
+            section(ui, "box", |ui| {
+                row(ui, "One", |ui| ui.checkbox(&mut value, ""));
+                row(ui, "Two", |ui| ui.checkbox(&mut value, ""));
+            });
+        });
+        let painted: Vec<String> = painted_texts(&output)
+            .into_iter()
+            .filter(|text| !text.is_empty())
+            .collect();
+        assert_eq!(
+            painted,
+            vec!["BOX".to_owned(), "One".to_owned(), "Two".to_owned()],
+            "a card with no dead row must paint its rows and nothing else"
+        );
+    }
+
+    /// The card says it once, and the control still says it on a hover: the row
+    /// the mouse rests on must answer for itself, not point at a list.
+    #[test]
+    fn a_dead_row_answers_a_hover_with_its_reason() {
+        let ctx = egui::Context::default();
+        ctx.style_mut_of(egui::Theme::Dark, |style| {
+            crate::ui::window_context::gui_style(style, crate::ui::color::Colors::BLUE);
+        });
+        let mut value = false;
+        let mut one_pass = |events: Vec<egui::Event>, at: f64| -> (egui::FullOutput, egui::Rect) {
+            let mut control = egui::Rect::NOTHING;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(600.0, 400.0),
+                    )),
+                    time: Some(at),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    section(ui, "box", |ui| {
+                        control = row_or_locked(ui, false, "Health bar", "not used here", |ui| {
+                            ui.checkbox(&mut value, "")
+                        })
+                        .rect;
+                    });
+                },
+            );
+            output.textures_delta.clear();
+            (output, control)
+        };
+        let reasons = |output: &egui::FullOutput| {
+            painted_texts(output)
+                .into_iter()
+                .filter(|text| text.contains("not used here"))
+                .count()
+        };
+
+        let (first, control) = one_pass(vec![], 0.0);
+        assert_eq!(
+            reasons(&first),
+            1,
+            "the card writes the reason once, and no tooltip before a hover"
+        );
+
+        // egui opens a tooltip only once the pointer has rested on the control
+        // for `tooltip_delay`, so the passes below let the time run
+        let target = control.center();
+        one_pass(vec![egui::Event::PointerMoved(target)], 0.0);
+        let mut rested = 0.0;
+        let mut hovered = one_pass(vec![], rested).0;
+        while reasons(&hovered) < 2 && rested < 2.0 {
+            rested += 0.1;
+            hovered = one_pass(vec![], rested).0;
+        }
+        assert_eq!(
+            reasons(&hovered),
+            2,
+            "a hover must repeat the reason on the control itself; painted: {:?}",
+            painted_texts(&hovered)
         );
     }
 
@@ -1331,16 +1504,34 @@ mod tests {
         let mut locked = None;
         let mut live = None;
         headless(|ui| {
-            let mut add = |ui: &mut egui::Ui| ui.add(DragValue::new(&mut value));
-            locked = Some(
-                row_or_locked(ui, false, "Line width", "only used behind walls", &mut add)
-                    .enabled(),
-            );
-            live = Some(row_or_locked(ui, true, "Line width", "", &mut add).enabled());
+            // inside a card, the way every row of the app is drawn
+            section(ui, "box", |ui| {
+                let mut add = |ui: &mut egui::Ui| ui.add(DragValue::new(&mut value));
+                locked = Some(
+                    row_or_locked(ui, false, "Line width", "only used behind walls", &mut add)
+                        .enabled(),
+                );
+                live = Some(row_or_locked(ui, true, "Line width", "", &mut add).enabled());
+            });
         });
 
         assert_eq!(locked, Some(false), "a locked row must not be editable");
         assert_eq!(live, Some(true), "a live row must be editable");
+    }
+
+    /// A card is what writes the reason of a dead row. A dead row outside one has
+    /// nowhere to put it, and the reason cannot be dropped on the floor: the
+    /// debug build refuses it, so the mistake surfaces in the test run and not
+    /// on the user's screen.
+    #[test]
+    #[should_panic(expected = "is dead outside a card")]
+    fn a_dead_row_outside_a_card_is_refused() {
+        let mut value = false;
+        headless(|ui| {
+            row_or_locked(ui, false, "Health bar", "not used here", |ui| {
+                ui.checkbox(&mut value, "")
+            });
+        });
     }
 
     #[test]

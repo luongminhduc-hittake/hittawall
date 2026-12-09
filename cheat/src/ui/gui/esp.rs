@@ -258,7 +258,8 @@ mod tests {
     use crate::{
         config::player::VisibilityMode,
         ui::{
-            gui::esp::BEHIND_WALL_ONLY,
+            color::Colors,
+            gui::{SIDEBAR_WIDTH, esp::BEHIND_WALL_ONLY, helpers::ROW_PITCH},
             test_support::{Harness, painted_texts},
         },
     };
@@ -326,8 +327,151 @@ mod tests {
     fn a_locked_row_says_why_without_a_hover() {
         let texts = esp_texts(VisibilityMode::BehindWall);
         assert!(
-            texts.iter().any(|text| text == BEHIND_WALL_ONLY),
+            texts.iter().any(|text| text.contains(BEHIND_WALL_ONLY)),
             "the locked rows must print their reason; painted: {texts:?}"
+        );
+    }
+
+    /// The settings painted in the panel, grouped by the line each one sits on.
+    ///
+    /// A line is one row of a card, and a row is one `ROW_PITCH` tall: the label
+    /// and the control of a line are laid out inside that band (a checkbox and a
+    /// dropdown do not put their text at the same height), while the row below
+    /// starts a whole pitch further down. So half a pitch is what tells a line
+    /// from its neighbour, and it is the pitch the cards are drawn with, not a
+    /// number picked to fit this tab today.
+    ///
+    /// The panel starts where the sidebar ends. That width is the same constant
+    /// the panel is built with, so a wider sidebar cannot smuggle its labels in.
+    ///
+    /// Notes and card titles are left out. They are painted dim (`SUBTEXT`) and
+    /// they belong to the card, not to a line: a dead row that only shares its
+    /// band with the note under it has not shared it with a setting.
+    fn setting_lines(output: &egui::FullOutput) -> Vec<Vec<String>> {
+        fn walk(shape: &egui::epaint::Shape, out: &mut Vec<(egui::Rect, String, egui::Color32)>) {
+            match shape {
+                egui::epaint::Shape::Text(text) => {
+                    let color = text
+                        .galley
+                        .job
+                        .sections
+                        .first()
+                        .map(|section| section.format.color)
+                        .filter(|color| *color != egui::Color32::PLACEHOLDER)
+                        .unwrap_or(text.fallback_color);
+                    out.push((
+                        shape.visual_bounding_rect(),
+                        text.galley.text().to_owned(),
+                        color,
+                    ));
+                }
+                egui::epaint::Shape::Vec(shapes) => {
+                    for shape in shapes {
+                        walk(shape, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        let mut painted = Vec::new();
+        for clipped in &output.shapes {
+            walk(&clipped.shape, &mut painted);
+        }
+        painted.retain(|(rect, text, color)| {
+            !text.is_empty() && rect.min.x >= SIDEBAR_WIDTH && *color != Colors::SUBTEXT
+        });
+        painted.sort_by(|a, b| a.0.min.y.total_cmp(&b.0.min.y));
+
+        let mut lines: Vec<Vec<String>> = Vec::new();
+        let mut top = f32::NEG_INFINITY;
+        for (rect, text, _) in painted {
+            if (rect.min.y - top).abs() > ROW_PITCH / 2.0 {
+                lines.push(Vec::new());
+                top = rect.min.y;
+            }
+            lines.last_mut().expect("a line was just pushed").push(text);
+        }
+        lines
+    }
+
+    /// The bars of behind-wall mode are dead, and that must not cost them a line
+    /// each: every row the mode turns off shares its line with another control,
+    /// and what they have to say is written once, at the foot of the card, under
+    /// the rows it explains and inside the card.
+    #[test]
+    fn a_dead_row_never_costs_a_line_of_its_own() {
+        let mut harness = Harness::new("esp-behind-wall-lines");
+        app_style(&mut harness);
+        harness.state.config.player.visibility = VisibilityMode::BehindWall;
+        harness.state.gui_state.current_tab = crate::ui::gui::Tab::Esp;
+        let output = harness.frame(vec![], |state, ui| state.gui(ui));
+        let lines = setting_lines(&output);
+
+        // the rows a cell can hold and behind-wall mode turns off: a dropdown is
+        // as wide as its widest value and keeps its line in every mode (the
+        // helpers prove that rule on its own)
+        for dead in [
+            "Health bar",
+            "Armor bar",
+            "Head circle",
+            "Skeleton colour",
+            "Radius gap",
+            "Snapline colour",
+            "Max distance",
+        ] {
+            let line = lines
+                .iter()
+                .find(|line| line.iter().any(|text| text == dead))
+                .unwrap_or_else(|| panic!("{dead} must be painted"));
+            assert!(line.len() > 1, "{dead} still owns its line: {line:?}");
+        }
+
+        let note = "Health bar, Armor bar: not used in behind-wall mode";
+        let reason = crate::ui::test_support::painted_text_rect(&output, note)
+            .expect("the reason of the two dead bars must be painted");
+        let health = crate::ui::test_support::painted_text_rect(&output, "Health bar")
+            .expect("the bar must be painted");
+        let armor = crate::ui::test_support::painted_text_rect(&output, "Armor bar")
+            .expect("the bar must be painted");
+        let next_card = crate::ui::test_support::painted_text_rect(&output, "SKELETON")
+            .expect("the skeleton card follows the box one");
+        assert!(
+            reason.min.y > health.max.y
+                && reason.min.y > armor.max.y
+                && reason.max.y < next_card.min.y,
+            "the reason at {reason:?} must sit under the two rows and inside the box card"
+        );
+        let texts = crate::ui::test_support::painted_texts(&output);
+        assert_eq!(
+            texts.iter().filter(|text| *text == note).count(),
+            1,
+            "the reason must be written once for the two rows; painted: {texts:?}"
+        );
+        assert!(
+            !texts.iter().any(|text| text == BEHIND_WALL_ONLY),
+            "the reason is repeated row by row instead of written once: {texts:?}"
+        );
+    }
+
+    /// The list of dead rows is worked out while the tab is drawn, not written
+    /// down here: the same card says nothing when the mode leaves its rows live.
+    #[test]
+    fn the_reason_follows_the_mode_and_is_absent_when_nothing_is_dead() {
+        let all = esp_texts(VisibilityMode::All);
+        assert!(
+            !all.iter().any(|text| text.contains("Health bar,")),
+            "the box card has nothing dead in All mode, so it must write no note; \
+             painted: {all:?}"
+        );
+
+        let behind_wall = esp_texts(VisibilityMode::BehindWall);
+        assert!(
+            behind_wall
+                .iter()
+                .any(|text| text.contains("Health bar, Armor bar")),
+            "the same card must name both dead rows in behind-wall mode; \
+             painted: {behind_wall:?}"
         );
     }
 
@@ -449,8 +593,8 @@ mod tests {
             "wall gap must say what 0 means"
         );
 
-        // the locked rows print their own reason in every mode, so this looks
-        // for the mode hint itself, which explains the whole tab
+        // every card writes its own note at its foot, so this looks for the mode
+        // hint itself, which explains the whole tab
         let all = esp_texts(VisibilityMode::All);
         assert!(
             !all.iter().any(|text| text.contains("only boxes are drawn")),
