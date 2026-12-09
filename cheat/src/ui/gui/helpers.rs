@@ -13,6 +13,76 @@ const VALUE_WIDTH: f32 = 72.0;
 /// card look like it was assembled from parts.
 const ROW_PITCH: f32 = 28.0;
 
+/// One line of the grid inside a card: two settings side by side, so a tab of
+/// twelve settings is six lines instead of twelve.
+///
+/// The line is owned by the card, not by a container the caller has to open: the
+/// rows find it through [`LINES`], and the first row of a line takes the left
+/// cell and the second one the right. A row that may not sit next to another
+/// (`wide_row`, and every row that prints a note under itself) closes the line
+/// first, so a note is never read as belonging to the setting beside it.
+#[derive(Clone, Copy)]
+struct Line {
+    /// x of the card's left edge, and how wide one cell is
+    left: f32,
+    cell: f32,
+    /// the y the open line starts at, and the deepest bottom reached on it
+    top: f32,
+    bottom: f32,
+    /// the left cell is taken and the right one is still free
+    open: bool,
+}
+
+impl Line {
+    fn new(ui: &Ui) -> Self {
+        // the gap between the cells is the one the layout already puts between
+        // two widgets, so a line reads like the rest of the card
+        let available = ui.available_rect_before_wrap();
+        let cell = ((available.width() - ui.spacing().item_spacing.x) / 2.0).max(0.0);
+        Self {
+            left: available.left(),
+            cell,
+            top: available.top(),
+            bottom: available.top(),
+            open: false,
+        }
+    }
+
+    /// x of the cell a row goes in.
+    fn x(&self, ui: &Ui, right: bool) -> f32 {
+        if right {
+            self.left + self.cell + ui.spacing().item_spacing.x
+        } else {
+            self.left
+        }
+    }
+
+    /// Is there room in one cell for a control this wide beside this label
+    /// column? A label wider than the cell is not squeezed: the row takes the
+    /// whole line instead, where the column can grow with the text.
+    fn holds(&self, ui: &Ui, column: f32, needed: f32) -> bool {
+        column + ui.spacing().item_spacing.x + needed <= self.cell
+    }
+}
+
+thread_local! {
+    /// The card whose body is being drawn, innermost last: a row looks its line
+    /// up here. A stack and not one slot, so a card inside a card would keep its
+    /// own lines. Empty outside a card, which is what keeps `row` usable on its
+    /// own (the layout tests here draw single rows).
+    static LINES: std::cell::RefCell<Vec<Line>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The open line of the innermost card, if there is one.
+fn line() -> Option<Line> {
+    LINES.with(|lines| lines.borrow().last().copied())
+}
+
+fn with_line<T>(change: impl FnOnce(&mut Line) -> T) -> Option<T> {
+    LINES.with(|lines| lines.borrow_mut().last_mut().map(change))
+}
+
 pub fn scroll(ui: &mut Ui, id: &str, add_content: impl FnOnce(&mut Ui)) {
     egui::ScrollArea::vertical()
         .auto_shrink([false, true])
@@ -37,6 +107,8 @@ pub fn section(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
     const INNER: f32 = 10.0;
     // the frame's own stroke is painted on top of the rect, so leave room for it
     let content_width = (ui.available_width() - INNER * 2.0 - 2.0).max(0.0);
+    // a card may not start on a half-filled line of the card it sits in
+    close_line(ui);
     egui::Frame::group(ui.style())
         // `Frame::group` paints no fill of its own: without this the card is a
         // stroke on the panel and the grouping is invisible
@@ -53,7 +125,12 @@ pub fn section(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
                 );
                 ui.add_space(4.0);
             }
+            // the card owns the lines its body fills, and closes the last one
+            // itself: the card's height must include a line the body left open
+            LINES.with(|lines| lines.borrow_mut().push(Line::new(ui)));
             body(ui);
+            close_line(ui);
+            LINES.with(|lines| lines.borrow_mut().pop());
         });
     ui.add_space(8.0);
 }
@@ -63,17 +140,137 @@ pub fn card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
     section(ui, "", body);
 }
 
-/// Label first, control after, on one line.
+/// Label first, control after, on one line. Two rows share a line when the card
+/// has room for both, so a tab of settings does not have to be scrolled as much.
 ///
-/// The label is laid out left to right inside its fixed column, not centered in
-/// it: a column of centered text has no straight left edge to scan down.
+/// A row that would not fit a cell takes the whole line by itself; see
+/// [`wide_row`] for the rows that say so on purpose.
 pub fn row(
     ui: &mut Ui,
     label: &str,
     add: impl FnOnce(&mut Ui) -> egui::Response,
 ) -> egui::Response {
+    place(ui, label, VALUE_WIDTH, add, false, true)
+}
+
+/// A row that owns the whole line, whatever the card has room for.
+///
+/// The composite rows use it: a control wider than a cell (a combo whose values
+/// are read, a text field) and every row that prints something under itself. A
+/// note under the left cell of a line would be read as a note about the right
+/// one, so those rows are never paired.
+pub fn wide_row(
+    ui: &mut Ui,
+    label: &str,
+    add: impl FnOnce(&mut Ui) -> egui::Response,
+) -> egui::Response {
+    place(ui, label, VALUE_WIDTH, add, true, true)
+}
+
+/// Put one row on the card: beside the row before it when both fit their cells,
+/// on a line of its own when they do not.
+fn place(
+    ui: &mut Ui,
+    label: &str,
+    needed: f32,
+    add: impl FnOnce(&mut Ui) -> egui::Response,
+    whole: bool,
+    live: bool,
+) -> egui::Response {
     let column = label_column(ui, label);
-    let drawn = ui.horizontal(|ui| {
+    let slot = with_line(|line| {
+        if whole || !line.holds(ui, column, needed) {
+            return None;
+        }
+        let right = line.open;
+        if !right {
+            // the first cell of a line sets where the line starts
+            line.top = ui.cursor().top();
+            line.bottom = line.top;
+            line.open = true;
+        }
+        Some((*line, right))
+    })
+    .flatten();
+
+    match slot {
+        Some((line, right)) => {
+            let response = cell(ui, line, right, label, column, live, add);
+            if right {
+                // the second cell ends the line
+                close_line(ui);
+            }
+            response
+        }
+        None => {
+            close_line(ui);
+            whole_line(ui, label, column, live, add)
+        }
+    }
+}
+
+/// Draw the row inside one cell of the open line, at the line's own y.
+fn cell(
+    ui: &mut Ui,
+    line: Line,
+    right: bool,
+    label: &str,
+    column: f32,
+    live: bool,
+    add: impl FnOnce(&mut Ui) -> egui::Response,
+) -> egui::Response {
+    let x = line.x(ui, right);
+    // as tall as the card has left: the cell measures itself by what it draws
+    let bottom = ui
+        .available_rect_before_wrap()
+        .bottom()
+        .max(line.top + ROW_PITCH);
+    let rect = egui::Rect::from_min_max(egui::pos2(x, line.top), egui::pos2(x + line.cell, bottom));
+    // a child, not a scope: the card's cursor stays on the line until the line
+    // is closed, so the second cell can be put next to the first
+    let mut cell = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    let response = line_body(&mut cell, label, column, live, add).inner;
+    let drawn = cell.min_rect().bottom();
+    with_line(|line| line.bottom = line.bottom.max(drawn));
+    response
+}
+
+/// A row on a line of its own, topped up to the pitch.
+fn whole_line(
+    ui: &mut Ui,
+    label: &str,
+    column: f32,
+    live: bool,
+    add: impl FnOnce(&mut Ui) -> egui::Response,
+) -> egui::Response {
+    let drawn = line_body(ui, label, column, live, add);
+    // top the row up to the pitch, spacing included
+    let missing = ROW_PITCH - drawn.response.rect.height() - ui.spacing().item_spacing.y;
+    if missing > 0.0 {
+        ui.add_space(missing);
+    }
+    drawn.inner
+}
+
+/// Label first, control after, on one line.
+///
+/// The label is laid out left to right inside its fixed column, not centered in
+/// it: a column of centered text has no straight left edge to scan down.
+fn line_body(
+    ui: &mut Ui,
+    label: &str,
+    column: f32,
+    live: bool,
+    add: impl FnOnce(&mut Ui) -> egui::Response,
+) -> egui::InnerResponse<egui::Response> {
+    ui.horizontal(|ui| {
+        if !live {
+            ui.disable();
+        }
         // the caption is drawn at its natural width from the row's left edge, and
         // the rest of the column is filled with empty space: `add_sized` centers
         // the text in the column instead, which leaves no straight left edge
@@ -84,26 +281,73 @@ pub fn row(
             ui.add_space(column - used);
         }
         add(ui)
-    });
-    // top the row up to the pitch, spacing included
-    let missing = ROW_PITCH - drawn.response.rect.height() - ui.spacing().item_spacing.y;
-    if missing > 0.0 {
-        ui.add_space(missing);
-    }
-    drawn.inner
+    })
+}
+
+/// Finish the open line: the card's cursor moves below the deepest cell on it,
+/// one pitch down.
+fn close_line(ui: &mut Ui) {
+    let Some(line) = line().filter(|line| line.open) else {
+        return;
+    };
+    // the pitch is folded into the line, so every row of the card is one pitch
+    // from the row above it whatever the control's own height happens to be
+    let used = (line.bottom - line.top).max(ROW_PITCH - ui.spacing().item_spacing.y);
+    let right = line.x(ui, true) + line.cell;
+    let line_rect = egui::Rect::from_min_max(
+        egui::pos2(line.left, line.top),
+        egui::pos2(right, line.top + used),
+    );
+    ui.advance_cursor_after_rect(line_rect);
+    with_line(|line| line.open = false);
+}
+
+/// Start a fresh line. The blocks that draw by hand (a row of buttons, a list of
+/// profiles) call this first: a half-filled line is still at the card's cursor,
+/// and the block would land on top of the cell already on it.
+pub fn own_line(ui: &mut Ui) {
+    close_line(ui);
 }
 
 /// `LABEL_WIDTH` so the controls line up, but never narrower than the text: the
 /// font is user-selectable, and a label cut mid-word is worse than a ragged
 /// column.
 fn label_column(ui: &Ui, label: &str) -> f32 {
-    let font = ui.style().text_styles[&egui::TextStyle::Body].clone();
-    let text = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), font, Color32::WHITE)
+    LABEL_WIDTH.max(text_width(ui, egui::TextStyle::Body, label) + 2.0)
+}
+
+/// How wide one string is in one of the style's text roles. The font is
+/// user-selectable, so the width of a word is measured, never guessed.
+fn text_width(ui: &Ui, style: egui::TextStyle, text: &str) -> f32 {
+    let font = ui.style().text_styles[&style].clone();
+    ui.painter()
+        .layout_no_wrap(text.to_owned(), font, Color32::WHITE)
         .size()
-        .x;
-    LABEL_WIDTH.max(text + 2.0)
+        .x
+}
+
+/// How wide the dropdown showing this value really is: the word, the arrow, and
+/// the padding and gaps the button puts around them.
+///
+/// `combo_width` is only a floor (egui gives the button `at_least` that, and the
+/// button still gets wider with a long word), so the row reserves the wider of
+/// the two. Rounded up on purpose: too wide costs the row a line of its own, too
+/// narrow lets the dropdown stick out of its cell and eat the clicks of the
+/// column beside it.
+fn combo_width(ui: &Ui, value: &str) -> f32 {
+    let spacing = ui.spacing();
+    let text = text_width(ui, egui::TextStyle::Button, value);
+    let chrome = spacing.icon_width + spacing.button_padding.x * 2.0 + spacing.item_spacing.x * 2.0;
+    (spacing.combo_width + spacing.button_padding.x).max(text + chrome)
+}
+
+/// How wide the dropdown of this enum is: the widest value it can show, and
+/// never less than `combo_width` - every row that draws a dropdown reserves it,
+/// so the width the layout reasons about is the width the widget really takes.
+fn combo_needed<T: std::fmt::Display + strum::IntoEnumIterator>(ui: &Ui) -> f32 {
+    T::iter()
+        .map(|mode| combo_width(ui, &format!("{mode}")))
+        .fold(0.0, f32::max)
 }
 
 /// Like `row`, greyed out while the value does nothing. The reason is printed
@@ -115,7 +359,40 @@ pub fn row_or_locked(
     reason: &str,
     add: impl FnOnce(&mut Ui) -> egui::Response,
 ) -> egui::Response {
-    let response = ui.add_enabled_ui(live, |ui| row(ui, label, add)).inner;
+    locked_place(ui, live, label, reason, VALUE_WIDTH, add)
+}
+
+/// `row_or_locked` for a dropdown. A dropdown is at least `combo_width` wide
+/// whatever it shows, so the row reserves that much and not the width of a
+/// number field: the guard that decides whether two rows fit one line would
+/// otherwise let the dropdown stick out of its cell, over the next column.
+pub fn combo_box_or_locked<T: std::fmt::Display + strum::IntoEnumIterator + PartialEq>(
+    ui: &mut Ui,
+    live: bool,
+    label: &str,
+    reason: &str,
+    id: &str,
+    value: &mut T,
+) -> bool {
+    let mut changed = false;
+    locked_place(ui, live, label, reason, combo_needed::<T>(ui), |ui| {
+        combo_widget(ui, id, value, &mut changed)
+    });
+    changed
+}
+
+/// A row that prints why it is dead, drawn with the width its control needs.
+fn locked_place(
+    ui: &mut Ui,
+    live: bool,
+    label: &str,
+    reason: &str,
+    needed: f32,
+    add: impl FnOnce(&mut Ui) -> egui::Response,
+) -> egui::Response {
+    // a dead row owns the whole line: the reason is printed under it, and under
+    // the left cell of a pair it would be read as the reason for the right one
+    let response = place(ui, label, needed, add, !live, live);
     if live {
         return response;
     }
@@ -124,7 +401,11 @@ pub fn row_or_locked(
 }
 
 /// Small dim line that explains a mode. Not decoration.
+///
+/// It closes the line first: a note belongs under the row it explains, never
+/// beside it.
 pub fn section_hint(ui: &mut Ui, text: &str) {
+    close_line(ui);
     ui.label(egui::RichText::new(text).size(13.0).color(Colors::SUBTEXT));
 }
 
@@ -146,14 +427,29 @@ pub fn text_field(ui: &mut Ui, text: &mut String) -> egui::Response {
 
 /// A colour as one clickable swatch (hex + picker + copy) instead of r/g/b/a fields.
 pub fn color_row(ui: &mut Ui, label: &str, color: &mut Color32, hint: Option<&str>) -> bool {
-    let changed = row(ui, label, |ui| ui.color_edit_button_srgba(color)).changed();
+    // a row that prints the hint owns the whole line, for the same reason a
+    // locked row does: the note must not sit under the setting beside it
+    let changed = place(
+        ui,
+        label,
+        VALUE_WIDTH,
+        |ui| ui.color_edit_button_srgba(color),
+        hint.is_some(),
+        true,
+    )
+    .changed();
     if let Some(hint) = hint {
         section_hint(ui, hint);
     }
     changed
 }
 
-/// Just the combo box, no label: wrap it in `row` or `row_or_locked`.
+/// Just the combo box, no label.
+///
+/// `row` and `row_or_locked` reserve the width of a value field (72pt), and a
+/// dropdown is at least `combo_width` wide whatever it shows, so a row built by
+/// hand around this widget needs a short label. Prefer [`combo_box`] and
+/// [`combo_box_or_locked`]: they reserve the width the dropdown really takes.
 pub fn combo_widget<T: std::fmt::Display + strum::IntoEnumIterator + PartialEq>(
     ui: &mut Ui,
     id: &str,
@@ -179,13 +475,25 @@ pub fn combo_box<T: std::fmt::Display + strum::IntoEnumIterator + PartialEq>(
     label: &str,
     value: &mut T,
 ) -> bool {
+    // a dropdown is as wide as its widest value: the ones too wide for a cell
+    // take the whole line, because a value the user reads is not the place to
+    // drop characters to save a line
     let mut changed = false;
-    row(ui, label, |ui| combo_widget(ui, id, value, &mut changed));
+    place(
+        ui,
+        label,
+        combo_needed::<T>(ui),
+        |ui| combo_widget(ui, id, value, &mut changed),
+        false,
+        true,
+    );
     changed
 }
 
+/// The hotkey owns the whole line: a key name is as wide as the keyboard the
+/// user has (`MouseWheelDown`), and it grows to "press a key" while it waits.
 pub fn keybind(ui: &mut Ui, id: &str, label: &str, keycode: &mut KeyCode) -> bool {
-    row(ui, label, |ui| ui.add(Keybind::new(keycode, id))).changed()
+    wide_row(ui, label, |ui| ui.add(Keybind::new(keycode, id))).changed()
 }
 
 pub struct Keybind<'gui> {
@@ -349,8 +657,9 @@ mod tests {
     use crate::cs2::key_codes::KeyCode;
 
     use super::{
-        Keybind, LABEL_WIDTH, VALUE_WIDTH, cancel_keybind_capture, clear_keybind_capturing, drag,
-        keybind_capturing, label_column, row, row_or_locked, section, set_keybind_capturing,
+        Keybind, LABEL_WIDTH, VALUE_WIDTH, cancel_keybind_capture, clear_keybind_capturing,
+        combo_box_or_locked, combo_widget, drag, keybind_capturing, label_column, row,
+        row_or_locked, section, set_keybind_capturing,
     };
     use crate::ui::{
         color::Colors,
@@ -400,38 +709,327 @@ mod tests {
     }
 
     /// The label sits in a fixed column; the text inside it must start at the
-    /// column, or every row has a different left edge.
+    /// column, or every row has a different left edge. Two columns now, so the
+    /// straight edge is the one each column has.
     #[test]
-    fn every_label_starts_at_the_same_x() {
+    fn every_label_of_a_column_starts_at_the_same_x() {
         let output = painted(600.0, |ui| {
             section(ui, "box", |ui| {
                 row(ui, "Box", |ui| ui.checkbox(&mut true, ""));
+                row(ui, "Box mode", |ui| ui.checkbox(&mut true, ""));
                 row(ui, "Box (invisible)", |ui| ui.checkbox(&mut true, ""));
+                row(ui, "Armor bar", |ui| ui.checkbox(&mut true, ""));
             });
         });
 
-        let short = painted_text_rect(&output, "Box").expect("the short label");
-        let long = painted_text_rect(&output, "Box (invisible)").expect("the long label");
+        let x = |label: &str| {
+            painted_text_rect(&output, label)
+                .unwrap_or_else(|| panic!("{label} must be painted"))
+                .min
+                .x
+        };
+        let (short, long) = (x("Box"), x("Box (invisible)"));
         assert!(
-            (short.min.x - long.min.x).abs() < 1.0,
-            "labels start at {:.1} and {:.1}: the column centers its text",
-            short.min.x,
-            long.min.x
+            (short - long).abs() < 1.0,
+            "labels of one column start at {short:.1} and {long:.1}: the column centers its text"
+        );
+        let (right, next_line) = (x("Box mode"), x("Armor bar"));
+        assert!(
+            (right - next_line).abs() < 1.0,
+            "labels of the second column start at {right:.1} and {next_line:.1}"
+        );
+        assert!(
+            right > long,
+            "the second column starts at {right:.1}, inside the first one at {long:.1}"
         );
     }
 
-    /// Hover is not an answer in an overlay: the reason a row is dead has to be
-    /// readable without moving the mouse.
-    /// A card whose rows are spaced by whatever the control happens to be tall
-    /// reads as jitter; the rhythm must come from the row, not the widget.
+    /// Two settings share a line: same y, same height, second one to the right.
+    /// This is the whole point of the change - half the lines to scroll through.
     #[test]
-    fn every_row_has_the_same_pitch() {
+    fn two_settings_share_one_line() {
+        let (mut left, mut right) = (egui::Rect::NOTHING, egui::Rect::NOTHING);
+        let mut one = 1.0f32;
+        let mut two = 2.0f32;
+        let output = painted(600.0, |ui| {
+            section(ui, "box", |ui| {
+                left = row(ui, "Line width", |ui| {
+                    ui.add_sized([VALUE_WIDTH, 20.0], DragValue::new(&mut one))
+                })
+                .rect;
+                right = row(ui, "Radius gap", |ui| {
+                    ui.add_sized([VALUE_WIDTH, 20.0], DragValue::new(&mut two))
+                })
+                .rect;
+            });
+        });
+
+        let y = |label: &str| {
+            painted_text_rect(&output, label)
+                .unwrap_or_else(|| panic!("{label} must be painted"))
+                .min
+                .y
+        };
+        assert!(
+            (y("Line width") - y("Radius gap")).abs() < 0.5,
+            "the two rows are at {:.1} and {:.1}: they must share one line",
+            y("Line width"),
+            y("Radius gap")
+        );
+        assert!(
+            (left.min.y - right.min.y).abs() < 0.5 && (left.height() - right.height()).abs() < 0.5,
+            "the two controls differ: {left:?} and {right:?}"
+        );
+        assert!(
+            right.left() > left.left() + LABEL_WIDTH,
+            "the second control is at {:.1}, beside the first at {:.1}",
+            right.left(),
+            left.left()
+        );
+    }
+
+    /// The second column is a real column: its control takes the click, and the
+    /// click does not fall on the control beside it.
+    #[test]
+    fn a_click_lands_on_the_control_of_the_second_cell() {
+        let ctx = egui::Context::default();
+        ctx.style_mut_of(egui::Theme::Dark, |style| {
+            crate::ui::window_context::gui_style(style, crate::ui::color::Colors::BLUE);
+        });
+        let two_boxes = |events: Vec<egui::Event>, one: &mut bool, two: &mut bool| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(600.0, 400.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    section(ui, "box", |ui| {
+                        row(ui, "One", |ui| ui.checkbox(one, ""));
+                        row(ui, "Two", |ui| ui.checkbox(two, ""));
+                    });
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+
+        let (mut one, mut two) = (true, true);
+        let painted = two_boxes(vec![], &mut one, &mut two);
+        let label = painted_text_rect(&painted, "Two").expect("the label of the second row");
+        // the control of a row sits one label column right of its own label
+        let target = egui::pos2(label.min.x + LABEL_WIDTH + 10.0, label.center().y);
+        two_boxes(pointer(target, true), &mut one, &mut two);
+        two_boxes(pointer(target, false), &mut one, &mut two);
+
+        assert!(!two, "the click on the second column missed its checkbox");
+        assert!(one, "the click on the second column reached the first one");
+    }
+
+    /// A control may not be pushed out of its own cell: the second column's
+    /// label is where the first column's control has to stop.
+    #[test]
+    fn a_control_stays_inside_its_own_cell() {
+        let (mut left, mut right) = (egui::Rect::NOTHING, egui::Rect::NOTHING);
+        let mut one = 1.0f32;
+        let mut two = 2.0f32;
+        let output = painted(600.0, |ui| {
+            section(ui, "box", |ui| {
+                left = row(ui, "Line width", |ui| {
+                    ui.add_sized([VALUE_WIDTH, 20.0], DragValue::new(&mut one))
+                })
+                .rect;
+                right = row(ui, "Radius gap", |ui| {
+                    ui.add_sized([VALUE_WIDTH, 20.0], DragValue::new(&mut two))
+                })
+                .rect;
+            });
+        });
+
+        let next_label = painted_text_rect(&output, "Radius gap")
+            .expect("the second label")
+            .min
+            .x;
+        let card = painted_fill_rect(&output, card_fill()).expect("the card");
+        assert!(
+            left.right() <= next_label,
+            "the first control ends at {:.1}, on top of the second column at {next_label:.1}",
+            left.right()
+        );
+        assert!(
+            right.right() <= card.right(),
+            "the second control ends at {:.1}, past the card at {:.1}",
+            right.right(),
+            card.right()
+        );
+    }
+
+    /// A dropdown is at least `combo_width` (100pt) wide whatever it shows, so a
+    /// long label may leave it no room in a cell: the row takes the whole line.
+    /// The same label on a checkbox row still pairs, so the label alone is not
+    /// what decides - the width the control reserves is.
+    #[test]
+    fn a_dropdown_row_is_not_squeezed_beside_another() {
+        // long enough that a dropdown does not fit a cell any more, short enough
+        // that a number field still does (the checkbox row below is the control)
+        const LABEL: &str = "Snapline anchor";
+        let mut mode = crate::config::player::BoxMode::Gap;
+
+        let with_dropdown = painted(580.0, |ui| {
+            section(ui, "box", |ui| {
+                combo_box_or_locked(ui, true, LABEL, "", "box_mode", &mut mode);
+                row(ui, "Armor bar", |ui| ui.checkbox(&mut true, ""));
+            });
+        });
+        let with_checkbox = painted(580.0, |ui| {
+            section(ui, "box", |ui| {
+                row(ui, LABEL, |ui| ui.checkbox(&mut true, ""));
+                row(ui, "Armor bar", |ui| ui.checkbox(&mut true, ""));
+            });
+        });
+        let top = |output: &egui::FullOutput, label: &str| {
+            painted_text_rect(output, label)
+                .unwrap_or_else(|| panic!("{label} must be painted"))
+                .min
+                .y
+        };
+
+        assert!(
+            (top(&with_checkbox, LABEL) - top(&with_checkbox, "Armor bar")).abs() < 0.5,
+            "a checkbox row with this label must still share the line, or the label is the reason"
+        );
+        let (dropdown, next) = (top(&with_dropdown, LABEL), top(&with_dropdown, "Armor bar"));
+        assert!(
+            next > dropdown,
+            "the dropdown row at {dropdown:.1} was paired with the row at {next:.1}: \
+             the guard reserved 72pt instead of the dropdown's own width"
+        );
+
+        // and the dropdown stays inside the card it is drawn in
+        let card = painted_fill_rect(&with_dropdown, card_fill()).expect("the card");
+        let shown = painted_text_rect(&with_dropdown, "Gap").expect("the shown value");
+        assert!(
+            shown.max.x <= card.right(),
+            "the dropdown ends at {:.1}, past the card at {:.1}",
+            shown.max.x,
+            card.right()
+        );
+    }
+
+    /// A dropdown that does fit its cell stays inside it: the guard reserved the
+    /// dropdown's real width, so the button ends before the next column starts.
+    #[test]
+    fn a_dropdown_that_fits_stays_inside_its_cell() {
+        let mut mode = crate::config::player::BoxMode::Gap;
+        let mut button = egui::Rect::NOTHING;
+        let output = painted(580.0, |ui| {
+            section(ui, "box", |ui| {
+                let mut changed = false;
+                button = row(ui, "Box mode", |ui| {
+                    combo_widget(ui, "box_mode", &mut mode, &mut changed)
+                })
+                .rect;
+                row(ui, "Armor bar", |ui| ui.checkbox(&mut true, ""));
+            });
+        });
+
+        let next = painted_text_rect(&output, "Armor bar")
+            .expect("the second column")
+            .min
+            .x;
+        assert!(
+            button.right() <= next,
+            "the dropdown ends at {:.1}, over the second column at {next:.1}",
+            button.right()
+        );
+    }
+
+    /// A row that says so owns the whole line, and so does one that prints a note
+    /// under itself: the note must not be read as a note about the setting beside
+    /// it.
+    #[test]
+    fn a_row_that_owns_the_line_is_never_paired() {
+        let output = painted(600.0, |ui| {
+            section(ui, "box", |ui| {
+                row(ui, "Box", |ui| ui.checkbox(&mut true, ""));
+                row_or_locked(ui, false, "Health bar", "not used here", |ui| {
+                    ui.checkbox(&mut true, "")
+                });
+                row(ui, "Armor bar", |ui| ui.checkbox(&mut true, ""));
+            });
+        });
+        let rect = |label: &str| {
+            painted_text_rect(&output, label).unwrap_or_else(|| panic!("{label} must be painted"))
+        };
+        let (boxed, health, armor) = (rect("Box"), rect("Health bar"), rect("Armor bar"));
+        let reason = rect("not used here");
+
+        assert!(
+            (health.min.x - boxed.min.x).abs() < 1.0,
+            "the dead row starts at {:.1}, not at the card's edge {:.1}",
+            health.min.x,
+            boxed.min.x
+        );
+        assert!(
+            health.min.y > boxed.max.y,
+            "the dead row is on the line of the row before it"
+        );
+        assert!(
+            reason.min.y >= health.max.y && reason.max.x <= health.max.x.max(armor.max.x),
+            "the reason at {reason:?} is not under its own row {health:?}"
+        );
+        assert!(
+            armor.min.y > reason.max.y,
+            "the row after the reason starts at {:.1}, over the note ending at {:.1}",
+            armor.min.y,
+            reason.max.y
+        );
+    }
+
+    /// A label wider than one cell is not squeezed into it: the row takes the
+    /// whole line, where the column can grow with the text.
+    #[test]
+    fn a_label_wider_than_a_cell_takes_the_whole_line() {
+        // wider than LABEL_WIDTH + a value, so no cell can hold it
+        let long = "A label that is wider than half of the card is not squeezed";
+        let output = painted(600.0, |ui| {
+            section(ui, "box", |ui| {
+                row(ui, long, |ui| ui.checkbox(&mut true, ""));
+                row(ui, "Armor bar", |ui| ui.checkbox(&mut true, ""));
+            });
+        });
+        let label = painted_text_rect(&output, long).expect("the long label");
+        let next = painted_text_rect(&output, "Armor bar").expect("the row after it");
+        let card = painted_fill_rect(&output, card_fill()).expect("the card");
+
+        assert!(
+            next.min.y > label.max.y,
+            "the long label was paired with the row after it"
+        );
+        assert!(
+            label.max.x <= card.right(),
+            "the label runs to {:.1}, past the card at {:.1}",
+            label.max.x,
+            card.right()
+        );
+    }
+
+    /// A card whose rows are spaced by whatever the control happens to be tall
+    /// reads as jitter; the rhythm must come from the line, not the widget. Two
+    /// settings share a line, so the pitch is measured between lines.
+    #[test]
+    fn every_line_has_the_same_pitch() {
         let output = painted(600.0, |ui| {
             section(ui, "rhythm", |ui| {
                 row(ui, "one", |ui| ui.checkbox(&mut true, ""));
-                row(ui, "two", |ui| ui.checkbox(&mut true, ""));
-                row(ui, "three", |ui| ui.add(DragValue::new(&mut 1.0f32)));
-                row(ui, "four", |ui| ui.add(DragValue::new(&mut 1.0f32)));
+                row(ui, "two", |ui| ui.add(DragValue::new(&mut 1.0f32)));
+                row(ui, "three", |ui| ui.add(DragValue::new(&mut 2.0f32)));
+                row(ui, "four", |ui| ui.checkbox(&mut true, ""));
+                row(ui, "five", |ui| ui.add(DragValue::new(&mut 3.0f32)));
+                row(ui, "six", |ui| ui.checkbox(&mut true, ""));
             });
         });
         let y = |label: &str| {
@@ -440,12 +1038,15 @@ mod tests {
                 .min
                 .y
         };
-        let first = y("two") - y("one");
-        let second = y("three") - y("two");
-        let third = y("four") - y("three");
         assert!(
-            (first - second).abs() < 0.5 && (second - third).abs() < 0.5,
-            "rows are {first}, {second}, {third} apart: the pitch depends on the control"
+            (y("one") - y("two")).abs() < 0.5 && (y("three") - y("four")).abs() < 0.5,
+            "two settings of one line are at different heights"
+        );
+        let first = y("three") - y("one");
+        let second = y("five") - y("three");
+        assert!(
+            (first - second).abs() < 0.5,
+            "lines are {first} and {second} apart: the pitch depends on the control"
         );
     }
 

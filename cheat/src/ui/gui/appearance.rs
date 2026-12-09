@@ -5,7 +5,7 @@ use crate::{
     ui::{
         app::AppState,
         color::{Colors, PRESETS, Preset, apply_accent},
-        gui::helpers::{combo_box, drag, row, scroll, section, section_hint},
+        gui::helpers::{combo_box, drag, own_line, scroll, section, section_hint, wide_row},
     },
 };
 
@@ -59,7 +59,9 @@ impl AppState {
                     .0;
                 let mut chosen = None;
 
-                row(ui, "Accent", |ui| {
+                // a dropdown, not a number field: it owns the line, so no cell
+                // guard has to guess how wide the colour names make it
+                wide_row(ui, "Accent", |ui| {
                     egui::ComboBox::new("accent_color", "")
                         .selected_text(current)
                         .show_ui(ui, |ui| {
@@ -85,6 +87,8 @@ impl AppState {
             });
 
             section(ui, "palette", |ui| {
+                // the preset buttons draw themselves: they start a fresh line
+                own_line(ui);
                 ui.horizontal(|ui| {
                     for preset in PRESETS.iter() {
                         if ui.button(preset.name).clicked() {

@@ -5,8 +5,8 @@ use crate::{
     ui::{
         app::AppState,
         gui::helpers::{
-            card, checkbox, color_row, combo_box, combo_widget, keybind, row_or_locked, scroll,
-            section, section_hint,
+            card, checkbox, color_row, combo_box, combo_box_or_locked, keybind, row_or_locked,
+            scroll, section, section_hint,
         },
     },
 };
@@ -55,16 +55,14 @@ impl AppState {
                     self.send_config_game();
                 }
 
-                let mut changed = false;
-                row_or_locked(ui, live.box_mode, "Box mode", SOME_BOX, |ui| {
-                    combo_widget(
-                        ui,
-                        "box_mode",
-                        &mut self.config.player.box_mode,
-                        &mut changed,
-                    )
-                });
-                if changed {
+                if combo_box_or_locked(
+                    ui,
+                    live.box_mode,
+                    "Box mode",
+                    SOME_BOX,
+                    "box_mode",
+                    &mut self.config.player.box_mode,
+                ) {
                     self.send_config_game();
                 }
 
@@ -105,16 +103,14 @@ impl AppState {
             });
 
             section(ui, "skeleton", |ui| {
-                let mut changed = false;
-                row_or_locked(ui, live.skeleton, "Skeleton", BEHIND_WALL_ONLY, |ui| {
-                    combo_widget(
-                        ui,
-                        "draw_skeleton",
-                        &mut self.config.player.draw_skeleton,
-                        &mut changed,
-                    )
-                });
-                if changed {
+                if combo_box_or_locked(
+                    ui,
+                    live.skeleton,
+                    "Skeleton",
+                    BEHIND_WALL_ONLY,
+                    "draw_skeleton",
+                    &mut self.config.player.draw_skeleton,
+                ) {
                     self.send_config_game();
                 }
 
@@ -149,42 +145,36 @@ impl AppState {
             });
 
             section(ui, "snaplines", |ui| {
-                let mut changed = false;
-                row_or_locked(ui, live.snaplines, "Snaplines", BEHIND_WALL_ONLY, |ui| {
-                    combo_widget(
-                        ui,
-                        "snaplines",
-                        &mut self.config.player.snaplines,
-                        &mut changed,
-                    )
-                });
-                if changed {
+                if combo_box_or_locked(
+                    ui,
+                    live.snaplines,
+                    "Snaplines",
+                    BEHIND_WALL_ONLY,
+                    "snaplines",
+                    &mut self.config.player.snaplines,
+                ) {
                     self.send_config_game();
                 }
 
-                let mut changed = false;
-                row_or_locked(ui, live.snapline_anchor, "Anchor", SOME_SNAPLINES, |ui| {
-                    combo_widget(
-                        ui,
-                        "snapline_anchor",
-                        &mut self.config.player.snapline_anchor,
-                        &mut changed,
-                    )
-                });
-                if changed {
+                if combo_box_or_locked(
+                    ui,
+                    live.snapline_anchor,
+                    "Anchor",
+                    SOME_SNAPLINES,
+                    "snapline_anchor",
+                    &mut self.config.player.snapline_anchor,
+                ) {
                     self.send_config_game();
                 }
 
-                let mut changed = false;
-                row_or_locked(ui, live.snaplines, "Target", SOME_SNAPLINES, |ui| {
-                    combo_widget(
-                        ui,
-                        "snapline_target",
-                        &mut self.config.player.snapline_target,
-                        &mut changed,
-                    )
-                });
-                if changed {
+                if combo_box_or_locked(
+                    ui,
+                    live.snaplines,
+                    "Target",
+                    SOME_SNAPLINES,
+                    "snapline_target",
+                    &mut self.config.player.snapline_target,
+                ) {
                     self.send_config_game();
                 }
 
@@ -297,6 +287,14 @@ mod tests {
         "Wall gap (u)",
     ];
 
+    /// The style the app runs with: the harness draws in egui's defaults, and a
+    /// layout test that measures text has to measure it at the right size.
+    fn app_style(harness: &mut Harness) {
+        harness.ctx.style_mut_of(egui::Theme::Dark, |style| {
+            crate::ui::window_context::gui_style(style, crate::ui::color::Colors::BLUE);
+        });
+    }
+
     fn esp_texts(visibility: VisibilityMode) -> Vec<String> {
         let mut harness = Harness::new("esp");
         harness.state.config.player.visibility = visibility;
@@ -342,6 +340,84 @@ mod tests {
                 "control {label:?} is missing; painted: {texts:?}"
             );
         }
+    }
+
+    /// Two settings per line: the point of the change. `Box` and `Box mode` are
+    /// two rows, and they have to end up on one line, side by side.
+    #[test]
+    fn two_controls_share_one_line() {
+        let mut harness = Harness::new("esp-two-columns");
+        // through the shell and with the app's own style: the two columns are as
+        // wide as the real window and the real font leave them
+        app_style(&mut harness);
+        harness.state.gui_state.current_tab = crate::ui::gui::Tab::Esp;
+        let output = harness.frame(vec![], |state, ui| state.gui(ui));
+        let rect = |label: &str| {
+            crate::ui::test_support::painted_text_rect(&output, label)
+                .unwrap_or_else(|| panic!("{label} must be painted"))
+        };
+
+        // two rows of the tab, side by side; the dropdown rows (`Box`, `Skeleton`)
+        // are as wide as their widest value and own their line, so the pairs are
+        // the ones a short control ends up next to
+        for (left, right) in [
+            ("Box mode", "Health bar"),
+            ("Armor bar", "Box (visible)"),
+            ("Head circle", "Skeleton colour"),
+        ] {
+            let (left, right) = (rect(left), rect(right));
+            assert!(
+                (left.min.y - right.min.y).abs() < 0.5,
+                "two settings are at y {:.1} and {:.1}: they are on different lines",
+                left.min.y,
+                right.min.y
+            );
+            assert!(
+                right.min.x > left.max.x,
+                "the second setting starts at {:.1}, on top of the first one ending at {:.1}",
+                right.min.x,
+                left.max.x
+            );
+        }
+    }
+
+    /// A dropdown is as wide as its widest value, so the ones the user reads keep
+    /// the line to themselves instead of pushing text into the next column.
+    #[test]
+    fn a_wide_dropdown_keeps_the_line_to_itself() {
+        let mut harness = Harness::new("esp-two-columns-wide");
+        app_style(&mut harness);
+        harness.state.gui_state.current_tab = crate::ui::gui::Tab::Esp;
+        let output = harness.frame(vec![], |state, ui| state.gui(ui));
+        let rect = |label: &str| {
+            crate::ui::test_support::painted_text_rect(&output, label)
+                .unwrap_or_else(|| panic!("{label} must be painted"))
+        };
+
+        let (visibility, distance) = (rect("Visibility"), rect("Max distance"));
+        assert!(
+            distance.min.y > visibility.max.y,
+            "Visibility (widest value InvisibleOnly) may not share a line with Max distance"
+        );
+
+        // the same rule for the hotkey: a key name is as long as the keyboard
+        harness.state.config.player.esp_hotkey = crate::cs2::key_codes::KeyCode::MouseWheelDown;
+        let output = harness.frame(vec![], |state, ui| state.gui(ui));
+        let key = crate::ui::test_support::painted_text_rect(&output, "MouseWheelDown")
+            .expect("the hotkey must be painted");
+        let card =
+            crate::ui::test_support::painted_fill_rect(&output, crate::ui::color::Colors::BACKDROP)
+                .expect("the cards must paint");
+        assert!(
+            key.max.x <= card.right(),
+            "the hotkey ends at {:.1}, past the card at {:.1}",
+            key.max.x,
+            card.right()
+        );
+        assert!(
+            !crate::ui::test_support::painted_texts(&output).is_empty(),
+            "the tab must paint something"
+        );
     }
 
     /// Health mode reads only the alpha of the skeleton colour, the same way the

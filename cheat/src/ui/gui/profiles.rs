@@ -12,7 +12,9 @@ use crate::{
     ui::{
         app::AppState,
         color::{Colors, apply_accent},
-        gui::helpers::{card, open_url, row, scroll, section, section_hint, text_field},
+        gui::helpers::{
+            card, open_url, own_line, row, scroll, section, section_hint, text_field, wide_row,
+        },
         state::Confirm,
     },
 };
@@ -244,7 +246,9 @@ impl AppState {
     pub fn config_tab(&mut self, ui: &mut Ui) {
         scroll(ui, "profiles", |ui| {
             card(ui, |ui| {
-                row(ui, "Name", |ui| {
+                // a text field is wider than half a card, and the name is
+                // followed by its own problem note: it owns the line
+                wide_row(ui, "Name", |ui| {
                     text_field(ui, &mut self.config_files.new_name)
                 });
                 if let Some(problem) = name_problem(
@@ -256,6 +260,7 @@ impl AppState {
                 }
 
                 // wraps: eight buttons do not fit one 750pt window at this font
+                own_line(ui);
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("Create").clicked() {
                         self.create_profile();
@@ -287,7 +292,7 @@ impl AppState {
                 });
 
                 if self.config_files.rename_to.is_some() {
-                    row(ui, "Rename to", |ui| {
+                    wide_row(ui, "Rename to", |ui| {
                         let mut input = self.config_files.rename_to.clone().unwrap_or_default();
                         let response = text_field(ui, &mut input);
                         self.config_files.rename_to = Some(input);
@@ -311,6 +316,7 @@ impl AppState {
 
                 let mut load = None;
                 let mut ask_delete = None;
+                own_line(ui);
                 for path in &self.config_files.available {
                     let name = path
                         .file_name()
@@ -346,6 +352,7 @@ impl AppState {
                 }
 
                 if let Some(confirm) = self.config_files.confirm.clone() {
+                    own_line(ui);
                     let question = match &confirm {
                         Confirm::Delete(path) => format!(
                             "delete {}?",
