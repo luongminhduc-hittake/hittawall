@@ -5,8 +5,8 @@ use crate::{
     ui::{
         app::AppState,
         gui::helpers::{
-            checkbox, color_row, combo_box, combo_widget, keybind, row_or_locked, scroll, section,
-            section_hint,
+            card, checkbox, color_row, combo_box, combo_widget, keybind, row_or_locked, scroll,
+            section, section_hint,
         },
     },
 };
@@ -23,7 +23,7 @@ impl AppState {
     /// The header row. Deliberately outside the scroll area: on/off, hotkey and
     /// friendlies stay reachable however long the tab gets.
     pub fn esp_header(&mut self, ui: &mut Ui) {
-        section(ui, "esp", |ui| {
+        card(ui, |ui| {
             if checkbox(ui, "Enabled", &mut self.config.player.enabled) {
                 self.send_config_game();
             }
@@ -267,7 +267,10 @@ impl AppState {
 mod tests {
     use crate::{
         config::player::VisibilityMode,
-        ui::test_support::{Harness, painted_texts},
+        ui::{
+            gui::esp::BEHIND_WALL_ONLY,
+            test_support::{Harness, painted_texts},
+        },
     };
 
     /// Every control spec §4 puts in this tab. A dropped row must fail here.
@@ -306,6 +309,28 @@ mod tests {
         harness.state.config.player.draw_skeleton = mode;
         let output = harness.frame(vec![], |state, ui| state.esp_tab(ui));
         painted_texts(&output)
+    }
+
+    /// The sidebar already says which tab this is; a heading that repeats it
+    /// spends a line of a 450pt window saying nothing.
+    #[test]
+    fn the_first_card_does_not_repeat_the_tab_name() {
+        let texts = esp_texts(VisibilityMode::All);
+        assert!(
+            !texts.iter().any(|text| text == "ESP"),
+            "the tab name must not be repeated as a card title; painted: {texts:?}"
+        );
+    }
+
+    /// In behind-wall mode most rows are dead: the reason has to be on screen,
+    /// not only on hover.
+    #[test]
+    fn a_locked_row_says_why_without_a_hover() {
+        let texts = esp_texts(VisibilityMode::BehindWall);
+        assert!(
+            texts.iter().any(|text| text == BEHIND_WALL_ONLY),
+            "the locked rows must print their reason; painted: {texts:?}"
+        );
     }
 
     #[test]
@@ -348,10 +373,12 @@ mod tests {
             "wall gap must say what 0 means"
         );
 
+        // the locked rows print their own reason in every mode, so this looks
+        // for the mode hint itself, which explains the whole tab
         let all = esp_texts(VisibilityMode::All);
         assert!(
-            !all.iter().any(|text| text.contains("behind-wall")),
-            "the behind-wall hint must not show in other modes"
+            !all.iter().any(|text| text.contains("only boxes are drawn")),
+            "the behind-wall mode hint must not show in other modes"
         );
     }
 }

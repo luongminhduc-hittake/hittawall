@@ -4,15 +4,15 @@ use egui::{Button, Ui};
 
 use crate::{
     config::{
-        BASE_PATH, CONFIG_PATH, Config, NameError, application::write_app_config,
+        BASE_PATH, CONFIG_PATH, Config, NameError, application::write_app_config_to,
         available_configs, check_available, delete_config, normalize_name, parse_config,
         write_config,
     },
     error::AppError,
     ui::{
         app::AppState,
-        color::apply_accent,
-        gui::helpers::{open_url, row, scroll, section, section_hint},
+        color::{Colors, apply_accent},
+        gui::helpers::{card, open_url, row, scroll, section, section_hint, text_field},
         state::Confirm,
     },
 };
@@ -77,7 +77,7 @@ impl AppState {
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
         self.config_files.current = path;
-        write_app_config(&self.config_files.app_config);
+        write_app_config_to(&self.config_files.app_path, &self.config_files.app_config);
     }
 
     fn refresh_profiles(&mut self) {
@@ -243,12 +243,9 @@ impl AppState {
 
     pub fn config_tab(&mut self, ui: &mut Ui) {
         scroll(ui, "profiles", |ui| {
-            section(ui, "profiles", |ui| {
+            card(ui, |ui| {
                 row(ui, "Name", |ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.config_files.new_name)
-                            .desired_width(140.0),
-                    )
+                    text_field(ui, &mut self.config_files.new_name)
                 });
                 if let Some(problem) = name_problem(
                     &self.config_files.new_name,
@@ -292,8 +289,7 @@ impl AppState {
                 if self.config_files.rename_to.is_some() {
                     row(ui, "Rename to", |ui| {
                         let mut input = self.config_files.rename_to.clone().unwrap_or_default();
-                        let response =
-                            ui.add(egui::TextEdit::singleline(&mut input).desired_width(140.0));
+                        let response = text_field(ui, &mut input);
                         self.config_files.rename_to = Some(input);
                         response
                     });
@@ -327,7 +323,12 @@ impl AppState {
                         {
                             load = Some(path.clone());
                         }
-                        if ui.button("Delete").clicked() {
+                        if ui
+                            .add(egui::Button::new(
+                                egui::RichText::new("Delete").color(Colors::ORANGE),
+                            ))
+                            .clicked()
+                        {
                             ask_delete = Some(path.clone());
                         }
                     });
@@ -354,9 +355,19 @@ impl AppState {
                         ),
                         Confirm::Reset => "reset this profile to defaults?".to_owned(),
                     };
-                    section_hint(ui, &question);
+                    // a delete cannot be undone: it may not read like a footnote
+                    ui.label(
+                        egui::RichText::new(&question)
+                            .size(13.0)
+                            .color(Colors::ORANGE),
+                    );
                     ui.horizontal(|ui| {
-                        if ui.button("Yes").clicked() {
+                        if ui
+                            .add(egui::Button::new(
+                                egui::RichText::new("Yes").color(Colors::ORANGE),
+                            ))
+                            .clicked()
+                        {
                             self.config_files.confirm = None;
                             match confirm {
                                 Confirm::Delete(path) => self.delete_profile(ui.ctx(), path),
@@ -376,8 +387,7 @@ impl AppState {
                 })
                 .changed()
                 {
-                    self.config_files.app_config.overlay_enabled = self.overlay_enabled;
-                    write_app_config(&self.config_files.app_config);
+                    self.set_overlay(self.overlay_enabled);
                 }
                 if row(ui, "Debug overlay", |ui| {
                     ui.checkbox(&mut self.config.hud.debug, "")
@@ -400,6 +410,50 @@ impl AppState {
 
 #[cfg(test)]
 mod tests {
+    /// Same rule as the esp tab: the sidebar names the tab, the card does not.
+    #[test]
+    fn the_first_card_does_not_repeat_the_tab_name() {
+        let mut harness = Harness::new("profiles-title");
+        let output = harness.frame(vec![], |state, ui| state.config_tab(ui));
+        let texts = painted_texts(&output);
+        assert!(
+            !texts.iter().any(|text| text == "PROFILES"),
+            "the tab name must not be repeated as a card title; painted: {texts:?}"
+        );
+    }
+
+    /// A delete is not undoable: neither the button nor the question may look
+    /// like an ordinary note.
+    #[test]
+    fn the_delete_button_and_its_question_use_the_warning_colour() {
+        let mut harness = Harness::new("profiles-danger");
+        harness.state.config_files.available = vec![harness.state.config_files.current.clone()];
+        let path = harness.state.config_files.current.clone();
+        harness.state.config_files.confirm = Some(Confirm::Delete(path));
+
+        let output = harness.frame(vec![], |state, ui| state.config_tab(ui));
+
+        assert_eq!(
+            painted_text_color(&output, "Delete"),
+            Some(Colors::ORANGE),
+            "the delete button must not look like Refresh"
+        );
+        let question = painted_texts(&output)
+            .into_iter()
+            .find(|text| text.starts_with("delete "))
+            .expect("the confirm question must be painted");
+        assert_eq!(
+            painted_text_color(&output, &question),
+            Some(Colors::ORANGE),
+            "the confirm question must not look like a hint"
+        );
+        assert_eq!(
+            painted_text_color(&output, "Yes"),
+            Some(Colors::ORANGE),
+            "the confirming button is the destructive one"
+        );
+    }
+
     use std::path::{Path, PathBuf};
 
     use crate::{
@@ -408,7 +462,7 @@ mod tests {
             color::Colors,
             gui::profiles::{load_after_delete, name_problem, validate_name},
             state::Confirm,
-            test_support::{Harness, painted_texts},
+            test_support::{Harness, painted_text_color, painted_texts},
         },
     };
 

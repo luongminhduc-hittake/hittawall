@@ -8,6 +8,10 @@ use crate::{cs2::key_codes::KeyCode, ui::color::Colors};
 const LABEL_WIDTH: f32 = 150.0;
 /// Fixed width for numeric controls, so the digits line up too.
 const VALUE_WIDTH: f32 = 72.0;
+/// Distance between two rows. Owned by the row, not by the widget: a checkbox
+/// and a combo have different heights, and letting that set the rhythm makes a
+/// card look like it was assembled from parts.
+const ROW_PITCH: f32 = 28.0;
 
 pub fn scroll(ui: &mut Ui, id: &str, add_content: impl FnOnce(&mut Ui)) {
     egui::ScrollArea::vertical()
@@ -26,34 +30,67 @@ pub fn drag(ui: &mut Ui, label: &str, drag: DragValue) -> bool {
 
 /// One group of controls. The only grouping device in the GUI: no `ui.separator`
 /// anywhere.
+///
+/// The card spans the width it is given: cards that shrink to their content leave
+/// a ragged right edge and a dead strip down the side of a fixed-size window.
 pub fn section(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
+    const INNER: f32 = 10.0;
+    // the frame's own stroke is painted on top of the rect, so leave room for it
+    let content_width = (ui.available_width() - INNER * 2.0 - 2.0).max(0.0);
     egui::Frame::group(ui.style())
-        .inner_margin(10.0)
+        // `Frame::group` paints no fill of its own: without this the card is a
+        // stroke on the panel and the grouping is invisible
+        .fill(Colors::BACKDROP)
+        .inner_margin(INNER)
         .show(ui, |ui| {
-            ui.label(
-                egui::RichText::new(title.to_uppercase())
-                    .size(13.0)
-                    .strong()
-                    .color(Colors::SUBTEXT),
-            );
-            ui.add_space(4.0);
+            ui.set_min_width(content_width);
+            if !title.is_empty() {
+                ui.label(
+                    egui::RichText::new(title.to_uppercase())
+                        .size(13.0)
+                        .strong()
+                        .color(Colors::SUBTEXT),
+                );
+                ui.add_space(4.0);
+            }
             body(ui);
         });
     ui.add_space(8.0);
 }
 
+/// A card with no heading, for the block whose name is already the tab name.
+pub fn card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+    section(ui, "", body);
+}
+
 /// Label first, control after, on one line.
+///
+/// The label is laid out left to right inside its fixed column, not centered in
+/// it: a column of centered text has no straight left edge to scan down.
 pub fn row(
     ui: &mut Ui,
     label: &str,
     add: impl FnOnce(&mut Ui) -> egui::Response,
 ) -> egui::Response {
     let column = label_column(ui, label);
-    ui.horizontal(|ui| {
-        ui.add_sized([column, 20.0], egui::Label::new(label));
+    let drawn = ui.horizontal(|ui| {
+        // the caption is drawn at its natural width from the row's left edge, and
+        // the rest of the column is filled with empty space: `add_sized` centers
+        // the text in the column instead, which leaves no straight left edge
+        let start = ui.cursor().left();
+        ui.label(label);
+        let used = ui.cursor().left() - start;
+        if column > used {
+            ui.add_space(column - used);
+        }
         add(ui)
-    })
-    .inner
+    });
+    // top the row up to the pitch, spacing included
+    let missing = ROW_PITCH - drawn.response.rect.height() - ui.spacing().item_spacing.y;
+    if missing > 0.0 {
+        ui.add_space(missing);
+    }
+    drawn.inner
 }
 
 /// `LABEL_WIDTH` so the controls line up, but never narrower than the text: the
@@ -69,7 +106,8 @@ fn label_column(ui: &Ui, label: &str) -> f32 {
     LABEL_WIDTH.max(text + 2.0)
 }
 
-/// Like `row`, greyed out with the reason on hover while the value does nothing.
+/// Like `row`, greyed out while the value does nothing. The reason is printed
+/// under the row: in an overlay the mouse may never pass over it.
 pub fn row_or_locked(
     ui: &mut Ui,
     live: bool,
@@ -79,15 +117,31 @@ pub fn row_or_locked(
 ) -> egui::Response {
     let response = ui.add_enabled_ui(live, |ui| row(ui, label, add)).inner;
     if live {
-        response
-    } else {
-        response.on_disabled_hover_text(reason)
+        return response;
     }
+    section_hint(ui, reason);
+    response.on_disabled_hover_text(reason)
 }
 
 /// Small dim line that explains a mode. Not decoration.
 pub fn section_hint(ui: &mut Ui, text: &str) {
     ui.label(egui::RichText::new(text).size(13.0).color(Colors::SUBTEXT));
+}
+
+/// A single-line text input.
+///
+/// The one control that keeps a frame: a well of the same colour as the card it
+/// sits on is not recognisable as something you can type into.
+pub fn text_field(ui: &mut Ui, text: &mut String) -> egui::Response {
+    ui.add(
+        egui::TextEdit::singleline(text).desired_width(140.0).frame(
+            egui::Frame::new()
+                .fill(Colors::BASE)
+                .stroke(egui::Stroke::new(1.0, Colors::SUBTEXT))
+                .corner_radius(egui::CornerRadius::same(4))
+                .inner_margin(egui::Margin::symmetric(6, 2)),
+        ),
+    )
 }
 
 /// A colour as one clickable swatch (hex + picker + copy) instead of r/g/b/a fields.
@@ -156,13 +210,24 @@ impl<'gui> Widget for Keybind<'gui> {
         // for a key); the per-pass flag below is what the shell reads
         let mut listening = capturing_keybind(ui.ctx()) == Some(keybind_id);
 
+        // monospace and a chip of its own: a keybinding is a value you can change,
+        // not a checkbox you can tick, and the two must not share a shape
         let text = if listening {
-            "...".to_string()
+            "press a key".to_string()
         } else {
             format!("{:?}", self.keycode)
         };
 
-        let mut response = ui.button(text);
+        // The frame is always on: a bare word is a caption, and nothing else in
+        // this gui is a word you can click. At rest the chip is flat (the palette
+        // gives `inactive` no border); a hover adds one; waiting for a key paints
+        // the accent, so the three states are told apart by the surface and not
+        // only by the text.
+        let mut response = ui.add(
+            egui::Button::new(egui::RichText::new(text).monospace())
+                .frame(true)
+                .selected(listening),
+        );
 
         if response.clicked() {
             listening = !listening;
@@ -287,6 +352,274 @@ mod tests {
         Keybind, LABEL_WIDTH, VALUE_WIDTH, cancel_keybind_capture, clear_keybind_capturing, drag,
         keybind_capturing, label_column, row, row_or_locked, section, set_keybind_capturing,
     };
+    use crate::ui::{
+        color::Colors,
+        test_support::{
+            painted_fill_rect, painted_rect_fills, painted_rect_strokes, painted_text_rect,
+            painted_texts,
+        },
+    };
+
+    /// The fill `section` paints under a card.
+    fn card_fill() -> egui::Color32 {
+        Colors::BACKDROP
+    }
+
+    /// one pass, keeping the painted shapes: these tests measure what is on screen
+    fn painted(width: f32, add: impl FnMut(&mut egui::Ui)) -> egui::FullOutput {
+        let ctx = egui::Context::default();
+        ctx.style_mut_of(egui::Theme::Dark, |style| {
+            crate::ui::window_context::gui_style(style, crate::ui::color::Colors::BLUE);
+        });
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(width, 400.0),
+            )),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, add);
+        output.textures_delta.clear();
+        output
+    }
+
+    #[test]
+    fn a_section_fills_the_width_it_is_given() {
+        let output = painted(600.0, |ui| {
+            section(ui, "box", |ui| {
+                ui.label("Box");
+            });
+        });
+
+        let card =
+            painted_fill_rect(&output, card_fill()).expect("the card must paint its own surface");
+        assert!(
+            card.min.x <= 1.0 && card.max.x >= 598.0,
+            "the card spans {card:?}: it must fill the width it is given"
+        );
+    }
+
+    /// The label sits in a fixed column; the text inside it must start at the
+    /// column, or every row has a different left edge.
+    #[test]
+    fn every_label_starts_at_the_same_x() {
+        let output = painted(600.0, |ui| {
+            section(ui, "box", |ui| {
+                row(ui, "Box", |ui| ui.checkbox(&mut true, ""));
+                row(ui, "Box (invisible)", |ui| ui.checkbox(&mut true, ""));
+            });
+        });
+
+        let short = painted_text_rect(&output, "Box").expect("the short label");
+        let long = painted_text_rect(&output, "Box (invisible)").expect("the long label");
+        assert!(
+            (short.min.x - long.min.x).abs() < 1.0,
+            "labels start at {:.1} and {:.1}: the column centers its text",
+            short.min.x,
+            long.min.x
+        );
+    }
+
+    /// Hover is not an answer in an overlay: the reason a row is dead has to be
+    /// readable without moving the mouse.
+    /// A card whose rows are spaced by whatever the control happens to be tall
+    /// reads as jitter; the rhythm must come from the row, not the widget.
+    #[test]
+    fn every_row_has_the_same_pitch() {
+        let output = painted(600.0, |ui| {
+            section(ui, "rhythm", |ui| {
+                row(ui, "one", |ui| ui.checkbox(&mut true, ""));
+                row(ui, "two", |ui| ui.checkbox(&mut true, ""));
+                row(ui, "three", |ui| ui.add(DragValue::new(&mut 1.0f32)));
+                row(ui, "four", |ui| ui.add(DragValue::new(&mut 1.0f32)));
+            });
+        });
+        let y = |label: &str| {
+            painted_text_rect(&output, label)
+                .unwrap_or_else(|| panic!("{label} must be painted"))
+                .min
+                .y
+        };
+        let first = y("two") - y("one");
+        let second = y("three") - y("two");
+        let third = y("four") - y("three");
+        assert!(
+            (first - second).abs() < 0.5 && (second - third).abs() < 0.5,
+            "rows are {first}, {second}, {third} apart: the pitch depends on the control"
+        );
+    }
+
+    #[test]
+    fn a_locked_row_prints_its_reason_inline() {
+        let mut value = false;
+        let output = painted(600.0, |ui| {
+            row_or_locked(ui, false, "Health bar", "not used here", |ui| {
+                ui.checkbox(&mut value, "")
+            });
+        });
+        let texts = painted_texts(&output);
+        assert!(
+            texts.iter().any(|text| text == "not used here"),
+            "the reason must be painted under the row; painted: {texts:?}"
+        );
+    }
+
+    #[test]
+    fn a_keybind_waiting_for_a_key_says_so() {
+        let mut keycode = KeyCode::X;
+        let ctx = egui::Context::default();
+        let screen = || egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(400.0, 200.0),
+            )),
+            ..Default::default()
+        };
+        let mut rect = egui::Rect::NOTHING;
+        let mut output = ctx.run_ui(screen(), |ui| {
+            rect = ui.add(Keybind::new(&mut keycode, "hotkey-state")).rect;
+        });
+        output.textures_delta.clear();
+        assert!(
+            painted_texts(&output).iter().any(|text| text == "X"),
+            "a key at rest shows the key name"
+        );
+
+        // a click registers on release, so the label changes on the next pass
+        let center = rect.center();
+        for pressed in [true, false] {
+            let input = egui::RawInput {
+                events: vec![egui::Event::PointerButton {
+                    pos: center,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::default(),
+                }],
+                ..screen()
+            };
+            let mut _drawn = ctx.run_ui(input, |ui| {
+                ui.add(Keybind::new(&mut keycode, "hotkey-state"));
+            });
+            _drawn.textures_delta.clear();
+        }
+        let mut output = ctx.run_ui(screen(), |ui| {
+            ui.add(Keybind::new(&mut keycode, "hotkey-state"));
+        });
+        output.textures_delta.clear();
+
+        let texts = painted_texts(&output);
+        assert!(
+            texts.iter().any(|text| text.contains("press")),
+            "a capturing keybind must say it waits for a key; painted: {texts:?}"
+        );
+        assert!(
+            keybind_capturing(&ctx),
+            "the button must be waiting for a key, not just look like it"
+        );
+    }
+
+    /// One pass of the hotkey button, with the given events and the pointer where
+    /// the caller puts it. Returns the button's rect, the accent the style uses for
+    /// a selected control, and what the pass painted.
+    fn keybind_pass(
+        ctx: &egui::Context,
+        keycode: &mut KeyCode,
+        events: Vec<egui::Event>,
+    ) -> (egui::Rect, egui::Color32, egui::FullOutput) {
+        let mut rect = egui::Rect::NOTHING;
+        let mut accent = egui::Color32::PLACEHOLDER;
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(400.0, 200.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                rect = ui.add(Keybind::new(keycode, "hotkey-hover")).rect;
+                accent = ui.visuals().selection.bg_fill;
+            },
+        );
+        output.textures_delta.clear();
+        (rect, accent, output)
+    }
+
+    /// A keybinding at rest is a control, not a caption: it owns a surface it does
+    /// not share with a label, it answers a hover with a border, and waiting for a
+    /// key does not wear the surface of a resting one.
+    #[test]
+    fn a_keybind_at_rest_looks_clickable() {
+        let mut keycode = KeyCode::X;
+        let ctx = egui::Context::default();
+        let far_away = egui::pos2(2.0, 2.0);
+
+        let (rect, accent, away) = keybind_pass(
+            &ctx,
+            &mut keycode,
+            vec![egui::Event::PointerMoved(far_away)],
+        );
+        let rest = painted_rect_strokes(&away);
+        assert!(
+            rest.iter().all(|stroke| *stroke == egui::Stroke::NONE),
+            "a resting keybind must not wear a border, got {rest:?}"
+        );
+        let resting_fills = painted_rect_fills(&away);
+        assert!(
+            resting_fills
+                .iter()
+                .any(|fill| *fill != egui::Color32::TRANSPARENT),
+            "a resting keybind must own a surface, got {resting_fills:?}"
+        );
+        assert!(
+            !resting_fills.contains(&accent),
+            "a resting keybind must not look like it waits for a key, got {resting_fills:?}"
+        );
+
+        // the pointer on it: a border is the answer to a hover
+        let (_, _, hovered) = keybind_pass(
+            &ctx,
+            &mut keycode,
+            vec![egui::Event::PointerMoved(rect.center())],
+        );
+        let strokes = painted_rect_strokes(&hovered);
+        assert!(
+            strokes.iter().any(|stroke| stroke.width > 0.0),
+            "hovering must change the button, got {strokes:?}"
+        );
+
+        // a click starts the capture: the button then says so with its surface too
+        let click = |pressed| {
+            vec![
+                egui::Event::PointerMoved(rect.center()),
+                egui::Event::PointerButton {
+                    pos: rect.center(),
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::default(),
+                },
+            ]
+        };
+        keybind_pass(&ctx, &mut keycode, click(true));
+        keybind_pass(&ctx, &mut keycode, click(false));
+        assert!(
+            keybind_capturing(&ctx),
+            "the button must be waiting for a key, not just look like it"
+        );
+        // the click is handled after the widget painted itself, so the capture
+        // surface shows on the pass that follows
+        let (_, _, waiting) = keybind_pass(
+            &ctx,
+            &mut keycode,
+            vec![egui::Event::PointerMoved(rect.center())],
+        );
+        let waiting_fills = painted_rect_fills(&waiting);
+        assert!(
+            waiting_fills.contains(&accent),
+            "waiting for a key must change the surface, got {waiting_fills:?}"
+        );
+    }
 
     /// one headless egui pass, enough to lay widgets out and read their rects
     fn headless(add: impl FnMut(&mut egui::Ui)) {

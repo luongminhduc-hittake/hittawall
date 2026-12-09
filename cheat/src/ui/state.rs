@@ -4,7 +4,11 @@ use std::{
 };
 
 use crate::{
-    config::{CONFIG_PATH, application::ApplicationConfig, available_configs},
+    config::{
+        CONFIG_PATH,
+        application::{APP_CONFIG_PATH, ApplicationConfig},
+        available_configs,
+    },
     error::AppError,
     ui::gui::Tab,
 };
@@ -72,6 +76,9 @@ pub enum Confirm {
 
 pub struct ConfigFiles {
     pub app_config: ApplicationConfig,
+    /// where `app_config` is written; carried here so a test never writes the
+    /// user's own settings file
+    pub app_path: PathBuf,
     pub current: PathBuf,
     pub available: Vec<PathBuf>,
     pub new_name: String,
@@ -83,6 +90,7 @@ impl ConfigFiles {
     pub fn new(app_config: ApplicationConfig, config_name: &str) -> Self {
         Self {
             app_config,
+            app_path: APP_CONFIG_PATH.clone(),
             current: CONFIG_PATH.join(config_name),
             available: available_configs(),
             new_name: String::new(),

@@ -17,7 +17,7 @@ use winit::{
 use crate::{
     config::{
         CONFIG_PATH, Config, DEFAULT_CONFIG_NAME,
-        application::{read_app_config, write_app_config},
+        application::{read_app_config, write_app_config, write_app_config_to},
         parse_config, write_config,
     },
     error::{self, ErrorEvent},
@@ -97,7 +97,7 @@ impl AppState {
         let config = parse_config(&CONFIG_PATH.join(&config_name));
         let config_files = ConfigFiles::new(app_config, &config_name);
         write_config(&config, &config_files.current);
-        write_app_config(&config_files.app_config);
+        write_app_config_to(&config_files.app_path, &config_files.app_config);
 
         let overlay_enabled = config_files.app_config.overlay_enabled
             && !std::env::args().any(|arg| arg == "--no-overlay");

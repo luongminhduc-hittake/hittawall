@@ -254,7 +254,9 @@ pub(crate) fn gui_style(style: &mut Style, accent_color: egui::Color32) {
 
     style.visuals.window_fill = Colors::BASE;
     style.visuals.panel_fill = Colors::BASE;
-    style.visuals.extreme_bg_color = Colors::BACKDROP;
+    // text fields are the one inset that is lighter than the card they sit on
+    // (`BASE` is above `BACKDROP`), and the stroke around them says "type here"
+    style.visuals.extreme_bg_color = Colors::BASE;
 
     let bg_stroke = Stroke::new(1.0f32, Colors::SUBTEXT);
     let fg_stroke = Stroke::new(1.0f32, Colors::TEXT);
@@ -263,8 +265,10 @@ pub(crate) fn gui_style(style: &mut Style, accent_color: egui::Color32) {
     style.visuals.selection.bg_fill = accent_color;
     style.visuals.selection.stroke = dark_stroke;
 
+    // one border in the whole gui, around the cards. A control separates itself
+    // from the card by being lighter than it; a border on every widget is noise.
     style.visuals.widgets.active.bg_fill = Colors::HIGHLIGHT;
-    style.visuals.widgets.active.bg_stroke = bg_stroke;
+    style.visuals.widgets.active.bg_stroke = fg_stroke;
     style.visuals.widgets.active.fg_stroke = fg_stroke;
     style.visuals.widgets.active.weak_bg_fill = Colors::HIGHLIGHT;
 
@@ -274,12 +278,15 @@ pub(crate) fn gui_style(style: &mut Style, accent_color: egui::Color32) {
     style.visuals.widgets.hovered.weak_bg_fill = Colors::HIGHLIGHT;
 
     style.visuals.widgets.inactive.bg_fill = Colors::HIGHLIGHT;
+    style.visuals.widgets.inactive.bg_stroke = Stroke::NONE;
     style.visuals.widgets.inactive.fg_stroke = fg_stroke;
     style.visuals.widgets.inactive.weak_bg_fill = Colors::HIGHLIGHT;
 
-    style.visuals.widgets.noninteractive.bg_fill = Colors::HIGHLIGHT;
+    // the card: darker than the panel, so 13pt hint text clears 4.5:1 on it
+    style.visuals.widgets.noninteractive.bg_fill = Colors::BACKDROP;
+    style.visuals.widgets.noninteractive.bg_stroke = bg_stroke;
     style.visuals.widgets.noninteractive.fg_stroke = fg_stroke;
-    style.visuals.widgets.noninteractive.weak_bg_fill = Colors::HIGHLIGHT;
+    style.visuals.widgets.noninteractive.weak_bg_fill = Colors::BACKDROP;
 
     style.visuals.widgets.open.bg_fill = Colors::HIGHLIGHT;
     style.visuals.widgets.open.bg_stroke = bg_stroke;
@@ -316,6 +323,65 @@ mod tests {
         assert_eq!(size_of(&style, TextStyle::Button), 16.0);
         assert_eq!(size_of(&style, TextStyle::Heading), 19.0);
         assert_eq!(size_of(&style, TextStyle::Monospace), 15.0);
+    }
+
+    /// WCAG relative luminance, so "dim text" is a number instead of an opinion.
+    fn contrast_ratio(a: egui::Color32, b: egui::Color32) -> f32 {
+        fn channel(value: u8) -> f32 {
+            let value = value as f32 / 255.0;
+            if value <= 0.03928 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        }
+        fn luminance(color: egui::Color32) -> f32 {
+            0.2126 * channel(color.r()) + 0.7152 * channel(color.g()) + 0.0722 * channel(color.b())
+        }
+        let (a, b) = (luminance(a), luminance(b));
+        let (light, dark) = if a > b { (a, b) } else { (b, a) };
+        (light + 0.05) / (dark + 0.05)
+    }
+
+    /// The hint and the card title are 13pt text, so they need 4.5:1 against the
+    /// surface they sit on.
+    #[test]
+    fn hint_text_is_readable_on_a_card() {
+        // `helpers::section` paints this fill under a card. The audit measured
+        // 3.8:1 against HIGHLIGHT, a fill `Frame::group` never painted; the real
+        // surface is checked here.
+        let style = styled();
+        assert_eq!(
+            style.visuals.widgets.noninteractive.bg_fill,
+            Colors::BACKDROP,
+            "the card fill and the style must be the same colour"
+        );
+        let ratio = contrast_ratio(Colors::SUBTEXT, Colors::BACKDROP);
+        assert!(
+            ratio >= 4.5,
+            "hint text on a card is {ratio:.2}:1, under the 4.5:1 a 13pt line needs"
+        );
+    }
+
+    /// The card keeps the only border in the gui; every lower widget state drops
+    /// it and separates itself by fill instead.
+    #[test]
+    fn only_the_card_keeps_a_border() {
+        let style = styled();
+        assert_ne!(
+            style.visuals.widgets.noninteractive.bg_stroke,
+            egui::Stroke::NONE,
+            "the card still needs its edge"
+        );
+        assert_eq!(
+            style.visuals.widgets.inactive.bg_stroke,
+            egui::Stroke::NONE,
+            "a resting control must not draw its own frame"
+        );
+        assert_ne!(
+            style.visuals.widgets.inactive.bg_fill, style.visuals.widgets.noninteractive.bg_fill,
+            "a control must stand out from the card by fill instead"
+        );
     }
 
     #[test]

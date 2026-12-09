@@ -1,4 +1,7 @@
-use std::{path::PathBuf, sync::LazyLock};
+use std::{
+    path::{Path, PathBuf},
+    sync::LazyLock,
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -29,9 +32,15 @@ pub fn read_app_config() -> ApplicationConfig {
 }
 
 pub fn write_app_config(config: &ApplicationConfig) {
+    write_app_config_to(APP_CONFIG_PATH.as_path(), config);
+}
+
+/// Same write, anywhere. The state carries its own path so a test can press the
+/// overlay switch without touching the user's own settings file.
+pub fn write_app_config_to(path: &Path, config: &ApplicationConfig) {
     files::store(
         "application settings",
-        APP_CONFIG_PATH.as_path(),
+        path,
         toml::to_string(config).map_err(|err| err.to_string()),
     );
 }

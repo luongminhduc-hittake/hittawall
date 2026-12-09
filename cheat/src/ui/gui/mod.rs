@@ -121,6 +121,17 @@ impl AppState {
         self.gui_state.last_save = Some(Instant::now());
     }
 
+    /// The overlay switch, wherever it was pressed: the sidebar row and the
+    /// Profiles checkbox both call this, so the two can never disagree.
+    pub fn set_overlay(&mut self, enabled: bool) {
+        self.overlay_enabled = enabled;
+        self.config_files.app_config.overlay_enabled = enabled;
+        crate::config::application::write_app_config_to(
+            &self.config_files.app_path,
+            &self.config_files.app_config,
+        );
+    }
+
     pub(crate) fn gui(&mut self, ui: &mut Ui) {
         ui.ctx().set_pixels_per_point(self.gui_state.display_scale);
         // the hotkey flag is published by the button during its own pass, so the
@@ -144,24 +155,21 @@ impl AppState {
                     }
                 }
 
+                // what no tab owns: the overlay switch is on every tab (you need
+                // to know whether the overlay is drawn while you are not looking
+                // at Profiles), the loaded profile name lives on Profiles only
                 ui.with_layout(egui::Layout::bottom_up(Align::Min), |ui| {
                     ui.label(concat!("v", env!("CARGO_PKG_VERSION")));
 
-                    let profile = self.config_files.current.file_name().map_or_else(
-                        || "no profile".to_owned(),
-                        |name| name.to_string_lossy().into_owned(),
+                    let frame = self.frame_average().map_or_else(
+                        // no frame measured yet is not a measurement of zero. A
+                        // hyphen, not an em dash: the bundled fonts have no ink
+                        // for U+2014 and it paints as an empty gap (measured on
+                        // the release build, see /tmp/design-after-*.png).
+                        || "-".to_owned(),
+                        |milliseconds| format!("{milliseconds:.1} ms"),
                     );
-                    ui.add(
-                        egui::Label::new(egui::RichText::new(profile).color(Colors::SUBTEXT))
-                            .truncate(),
-                    );
-
-                    let (overlay, overlay_color) = if self.overlay_enabled {
-                        ("overlay: on", Colors::GREEN)
-                    } else {
-                        ("overlay: off", Colors::SUBTEXT)
-                    };
-                    ui.label(egui::RichText::new(overlay).color(overlay_color));
+                    ui.label(egui::RichText::new(frame).color(Colors::SUBTEXT));
 
                     ui.label(egui::RichText::new(format!("{}", self.game_status)).color(
                         match self.game_status {
@@ -170,14 +178,12 @@ impl AppState {
                         },
                     ));
 
-                    let frame_avg = if self.frame_times.is_empty() {
-                        0.0f32
-                    } else {
-                        let frame_sum =
-                            self.frame_times.iter().sum::<Duration>().as_secs_f32() * 1000.0;
-                        frame_sum / self.frame_times.len() as f32
-                    };
-                    ui.label(format!("{frame_avg:.1} ms"));
+                    // the same flag the Profiles checkbox drives, never a second
+                    // copy of it: `set_overlay` writes both and the settings file
+                    let mut enabled = self.overlay_enabled;
+                    if ui.checkbox(&mut enabled, "Overlay").changed() {
+                        self.set_overlay(enabled);
+                    }
                 });
             });
 
@@ -212,6 +218,15 @@ impl AppState {
         // after the widgets: the hotkey button publishes during its own pass,
         // and the tab keys must respect that in the same frame
         self.handle_shortcuts(ui.ctx());
+    }
+
+    /// Average frame time, or `None` while no frame has been measured.
+    fn frame_average(&self) -> Option<f32> {
+        if self.frame_times.is_empty() {
+            return None;
+        }
+        let total = self.frame_times.iter().sum::<Duration>().as_secs_f32() * 1000.0;
+        Some(total / self.frame_times.len() as f32)
     }
 
     /// Opening a tab is a natural break in the burst of edits, so it flushes
@@ -286,7 +301,10 @@ impl AppState {
                         .id_salt(("error_suggestions", &error.id))
                         .show(ui, |ui| {
                             for fix in &error.fixes {
-                                ui.label(format!("\u{2022} {fix}"));
+                                // a dash, not U+2022: the bundled fonts are a
+                                // subset and paint every non-ASCII glyph as an
+                                // empty box (checked against their cmap)
+                                ui.label(format!("- {fix}"));
                             }
                         });
                 }
@@ -518,6 +536,74 @@ mod tests {
         harness.frame(button(false), |state, ui| state.gui(ui));
     }
 
+    /// The overlay switch belongs on every tab: it used to live only on Profiles,
+    /// and a short one-line note in the sidebar is not a switch.
+    #[test]
+    fn every_tab_shows_the_overlay_switch() {
+        for tab in Tab::all() {
+            let mut harness = Harness::new(&format!("overlay-tab-{}", tab.index()));
+            harness.state.gui_state.current_tab = tab;
+            let output = harness.frame(vec![], |state, ui| state.gui(ui));
+            let texts = crate::ui::test_support::painted_texts(&output);
+            assert!(
+                texts.iter().any(|text| text == "Overlay"),
+                "{tab:?} has no overlay switch; painted: {texts:?}"
+            );
+            // a switch, not a sentence: the audit removed the "overlay: on" note
+            for repeated in ["overlay: on", "overlay: off"] {
+                assert!(
+                    !texts.iter().any(|text| text == repeated),
+                    "{tab:?} repeats {repeated:?}; painted: {texts:?}"
+                );
+            }
+        }
+    }
+
+    /// One switch in two places: the sidebar row and the Profiles checkbox drive
+    /// the same flag, and pressing the sidebar one writes it down.
+    #[test]
+    fn the_sidebar_overlay_switch_and_the_profiles_checkbox_share_one_flag() {
+        let mut harness = Harness::new("overlay-switch");
+        assert!(
+            !harness.state.overlay_enabled,
+            "the harness starts with the overlay off"
+        );
+
+        let output = harness.frame(vec![], |state, ui| state.gui(ui));
+        let center = crate::ui::test_support::painted_text_rect(&output, "Overlay")
+            .expect("the sidebar must carry the overlay switch")
+            .center();
+        click(&mut harness, center);
+
+        assert!(
+            harness.state.overlay_enabled,
+            "the click must turn the overlay on"
+        );
+        assert!(
+            harness.state.config_files.app_config.overlay_enabled,
+            "the switch must reach the app settings"
+        );
+        let saved = std::fs::read_to_string(&harness.state.config_files.app_path)
+            .expect("the switch must be written down");
+        assert!(
+            saved.contains("overlay_enabled = true"),
+            "the written settings must carry the switch: {saved}"
+        );
+
+        // the Profiles checkbox is the same flag, so it now paints as checked
+        harness.state.gui_state.current_tab = Tab::Config;
+        let checked = harness.frame(vec![], |state, ui| state.gui(ui));
+        harness.state.set_overlay(false);
+        let unchecked = harness.frame(vec![], |state, ui| state.gui(ui));
+        let marks = crate::ui::test_support::painted_check_marks;
+        assert!(
+            marks(&checked) > marks(&unchecked),
+            "the Profiles checkbox must follow the sidebar switch: {} marks while on, {} while off",
+            marks(&checked),
+            marks(&unchecked)
+        );
+    }
+
     /// The reviewer's case: the user clicks the hotkey button, then clicks another
     /// tab. The capture must die with the tab, or the next key becomes the hotkey.
     #[test]
@@ -540,6 +626,139 @@ mod tests {
             helpers::capturing_keybind(&harness.ctx),
             None,
             "a half-started hotkey capture must not follow the user to another tab"
+        );
+    }
+
+    /// Every card now spans the central panel, so the right edge of the window is
+    /// used instead of left as dead space.
+    #[test]
+    fn every_tab_reaches_the_right_edge_of_the_panel() {
+        for tab in Tab::all() {
+            let mut harness = Harness::new(&format!("fill-{}", tab.index()));
+            harness.state.gui_state.current_tab = tab;
+            let output = harness.frame(vec![], |state, ui| state.gui(ui));
+            // the fill `helpers::section` paints; the harness does not install the
+            // app style, so it comes from the palette, not from the context
+            let card_fill = crate::ui::color::Colors::BACKDROP;
+            let card = crate::ui::test_support::painted_fill_rect(&output, card_fill)
+                .expect("every tab draws cards");
+            assert!(
+                card.min.x <= 180.0 && card.max.x >= 740.0,
+                "{tab:?} cards span {card:?}: the panel runs from 170pt to 750pt"
+            );
+        }
+    }
+
+    /// Everything the sidebar used to repeat lives on the Profiles tab: what is
+    /// left is the two numbers the tabs do not show.
+    #[test]
+    fn the_sidebar_does_not_repeat_the_profiles_tab() {
+        let mut harness = Harness::new("sidebar-copy");
+        harness.state.gui_state.current_tab = Tab::Appearance;
+        let output = harness.frame(vec![], |state, ui| state.gui(ui));
+        let texts = crate::ui::test_support::painted_texts(&output);
+
+        for repeated in ["overlay: on", "overlay: off", "hittawall.toml"] {
+            assert!(
+                !texts.iter().any(|text| text == repeated),
+                "the sidebar repeats {repeated:?}; painted: {texts:?}"
+            );
+        }
+        assert!(
+            texts.iter().any(|text| text.contains("Appearance")),
+            "the sidebar must still name the tabs"
+        );
+    }
+
+    /// No frame measured yet is not "0.0 ms": it is no measurement.
+    #[test]
+    fn the_frame_time_is_a_dash_until_a_frame_is_measured() {
+        let mut harness = Harness::new("frame-time-empty");
+        harness.state.gui_state.current_tab = Tab::Appearance;
+        let output = harness.frame(vec![], |state, ui| state.gui(ui));
+        let texts = crate::ui::test_support::painted_texts(&output);
+
+        assert!(
+            texts.iter().any(|text| text == "-"),
+            "nothing measured must read as a dash; painted: {texts:?}"
+        );
+        assert!(
+            !texts.iter().any(|text| text.contains("0.0 ms")),
+            "0.0 ms reads like a measurement; painted: {texts:?}"
+        );
+    }
+
+    /// The bundled fonts are a subset of roughly 200 glyphs and egui is built
+    /// without `default_fonts`, so anything outside ASCII paints as an empty box.
+    fn painted_must_be_ascii(output: &egui::FullOutput) {
+        let texts = crate::ui::test_support::painted_texts(output);
+        for text in texts {
+            assert!(
+                text.is_ascii(),
+                "painted text {text:?} has characters the bundled fonts do not draw"
+            );
+        }
+    }
+
+    #[test]
+    fn every_painted_character_is_ascii() {
+        for tab in Tab::all() {
+            let mut harness = Harness::new(&format!("ascii-{}", tab.index()));
+            harness.state.gui_state.current_tab = tab;
+            let output = harness.frame(vec![], |state, ui| state.gui(ui));
+            painted_must_be_ascii(&output);
+        }
+
+        let mut harness = Harness::new("ascii-popup");
+        harness.state.popups.errors.push(
+            crate::error::AppError::new("test", "title", "message")
+                .fix("first suggestion")
+                .fix("second suggestion"),
+        );
+        // an egui Window measures itself on its first pass and paints on the next
+        harness.frame(vec![], |state, ui| state.gui(ui));
+        let output = harness.frame(vec![], |state, ui| state.gui(ui));
+        painted_must_be_ascii(&output);
+    }
+
+    /// The list of suggestions needs a marker the font can actually draw.
+    #[test]
+    fn error_suggestions_are_marked_with_a_drawable_bullet() {
+        let mut harness = Harness::new("error-bullets");
+        harness
+            .state
+            .popups
+            .errors
+            .push(crate::error::AppError::new("test", "title", "message").fix("first suggestion"));
+
+        // an egui Window measures itself on its first pass and paints on the next
+        harness.frame(vec![], |state, ui| state.gui(ui));
+        let mut output = harness.frame(vec![], |state, ui| state.gui(ui));
+
+        // open the "Suggestions" collapsing header, then look again
+        let header = crate::ui::test_support::painted_text_rect(&output, "Suggestions")
+            .expect("the suggestions header must be painted")
+            .center();
+        for pressed in [true, false] {
+            output = harness.frame(
+                vec![egui::Event::PointerButton {
+                    pos: header,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::default(),
+                }],
+                |state, ui| state.gui(ui),
+            );
+        }
+
+        let texts = crate::ui::test_support::painted_texts(&output);
+        let line = texts
+            .iter()
+            .find(|text| text.contains("first suggestion"))
+            .unwrap_or_else(|| panic!("the suggestion must be painted: {texts:?}"));
+        assert!(
+            line.starts_with("- "),
+            "the suggestion marker must be a drawable dash, got {line:?}"
         );
     }
 

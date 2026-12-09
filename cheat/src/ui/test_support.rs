@@ -37,6 +37,7 @@ impl Harness {
             config: Config::default(),
             config_files: ConfigFiles {
                 app_config: ApplicationConfig::default(),
+                app_path: dir.join("application.toml"),
                 current: dir.join("hittawall.toml"),
                 available: Vec::new(),
                 new_name: String::new(),
@@ -99,6 +100,100 @@ pub fn painted_bounds(output: &egui::FullOutput) -> egui::Rect {
         .unwrap_or(egui::Rect::ZERO)
 }
 
+/// The widest rect painted with one fill colour: how a test measures a surface
+/// (a card, a panel) instead of the union of everything painted, which is always
+/// the window.
+pub fn painted_fill_rect(output: &egui::FullOutput, fill: egui::Color32) -> Option<egui::Rect> {
+    fn walk(shape: &Shape, fill: egui::Color32, found: &mut Option<egui::Rect>) {
+        match shape {
+            Shape::Rect(rect) if rect.fill == fill => {
+                let wider = found.is_none_or(|best: egui::Rect| rect.rect.width() > best.width());
+                if wider {
+                    *found = Some(rect.rect);
+                }
+            }
+            Shape::Vec(shapes) => {
+                for shape in shapes {
+                    walk(shape, fill, found);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let mut found = None;
+    for ClippedShape { shape, .. } in &output.shapes {
+        walk(shape, fill, &mut found);
+    }
+    found
+}
+
+/// The stroke of every rect one frame painted. A hover answering only with a
+/// border is invisible to any other assertion.
+pub fn painted_rect_strokes(output: &egui::FullOutput) -> Vec<egui::Stroke> {
+    fn walk(shape: &Shape, out: &mut Vec<egui::Stroke>) {
+        match shape {
+            Shape::Rect(rect) => out.push(rect.stroke),
+            Shape::Vec(shapes) => {
+                for shape in shapes {
+                    walk(shape, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let mut out = Vec::new();
+    for ClippedShape { shape, .. } in &output.shapes {
+        walk(shape, &mut out);
+    }
+    out
+}
+
+/// Every fill one frame painted. Lets a test tell two states of the same widget
+/// apart when only the surface changes (a resting chip against a capturing one).
+pub fn painted_rect_fills(output: &egui::FullOutput) -> Vec<egui::Color32> {
+    fn walk(shape: &Shape, out: &mut Vec<egui::Color32>) {
+        match shape {
+            Shape::Rect(rect) => out.push(rect.fill),
+            Shape::Vec(shapes) => {
+                for shape in shapes {
+                    walk(shape, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let mut out = Vec::new();
+    for ClippedShape { shape, .. } in &output.shapes {
+        walk(shape, &mut out);
+    }
+    out
+}
+
+/// How many three point paths one frame painted: what a checked checkbox draws,
+/// and nothing else in this gui draws one.
+pub fn painted_check_marks(output: &egui::FullOutput) -> usize {
+    fn walk(shape: &Shape, count: &mut usize) {
+        match shape {
+            Shape::Path(path) if path.points.len() == 3 => *count += 1,
+            Shape::Vec(shapes) => {
+                for shape in shapes {
+                    walk(shape, count);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let mut count = 0;
+    for ClippedShape { shape, .. } in &output.shapes {
+        walk(shape, &mut count);
+    }
+    count
+}
+
 /// Where one exact text was painted in one frame. Lets a test click a button the
 /// way a user does, instead of calling the handler behind it.
 pub fn painted_text_rect(output: &egui::FullOutput, needle: &str) -> Option<egui::Rect> {
@@ -106,6 +201,38 @@ pub fn painted_text_rect(output: &egui::FullOutput, needle: &str) -> Option<egui
         match shape {
             Shape::Text(text) if text.galley.text() == needle => {
                 found.get_or_insert_with(|| shape.visual_bounding_rect());
+            }
+            Shape::Vec(shapes) => {
+                for shape in shapes {
+                    walk(shape, needle, found);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let mut found = None;
+    for ClippedShape { shape, .. } in &output.shapes {
+        walk(shape, needle, &mut found);
+    }
+    found
+}
+
+/// The colour one text was painted with: lets a test prove a destructive action
+/// is not painted like an ordinary note.
+pub fn painted_text_color(output: &egui::FullOutput, needle: &str) -> Option<egui::Color32> {
+    fn walk(shape: &Shape, needle: &str, found: &mut Option<egui::Color32>) {
+        match shape {
+            Shape::Text(text) if text.galley.text() == needle => {
+                let color = text
+                    .galley
+                    .job
+                    .sections
+                    .first()
+                    .map(|section| section.format.color)
+                    .filter(|color| *color != egui::Color32::PLACEHOLDER)
+                    .unwrap_or(text.fallback_color);
+                found.get_or_insert(color);
             }
             Shape::Vec(shapes) => {
                 for shape in shapes {
