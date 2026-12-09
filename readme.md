@@ -31,6 +31,9 @@ ESP overlay for Counter-Strike 2 on Linux. A modified fork of
   Proton is fine.
 - A compositor with transparency, always on top and click through. KDE needs
   its compositor enabled. Hyprland needs the window rule below.
+- Hyprland only: `hittawall` gives the keyboard back after its config window
+  maps. On other window managers that step finds no `hyprctl`, does nothing, and
+  stays quiet — alt-tab back to the game yourself.
 - No Gamescope, it reports the wrong resolution.
 - `CAP_SYS_PTRACE` on the binary, see below.
 - Rust stable, edition 2024, for building from source.
@@ -72,6 +75,15 @@ Legacy `.conf` syntax:
 
 ```conf
 windowrule = no_blur 1, match:title ^(hittawall_overlay)$
+```
+
+The config window (title `hittawall`) is an ordinary XWayland toplevel. When it
+maps it takes the keyboard from the game: CS2 drops relative mouse and `Esc`
+opens nothing, because the key goes to our window. Hyprland also tiles it unless
+told otherwise. Add:
+
+```lua
+o.window({ title = "^(hittawall)$" }, { no_initial_focus = true, float = true, center = true, size = "750 450" })
 ```
 
 Other window managers: [docs/compatibility.md](docs/compatibility.md).

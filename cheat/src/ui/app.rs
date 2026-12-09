@@ -22,6 +22,7 @@ use crate::{
     },
     error::{self, ErrorEvent},
     message::{GameMessage, GameStatus, UiMessage},
+    os::focus,
     ui::{
         state::{ConfigFiles, GuiState, Popups},
         window_context::WindowContext,
@@ -44,11 +45,19 @@ pub struct AppState {
     pub overlay_egui: Option<egui::Context>,
 }
 
+/// One shot: give the keyboard back after our window took it.
+struct FocusRestore {
+    previous: focus::ActiveWindow,
+    created_at: Instant,
+    gui_focused_at: Option<Instant>,
+}
+
 pub struct App {
     pub gui: Option<WindowContext>,
     pub overlay: Option<WindowContext>,
     next_frame_time: Instant,
     pub state: AppState,
+    focus_restore: Option<FocusRestore>,
 }
 
 impl Deref for App {
@@ -112,12 +121,22 @@ impl App {
             overlay: None,
             next_frame_time: Instant::now() + Duration::from_millis(16),
             state,
+            focus_restore: None,
         };
         ret.send_config_game();
         ret
     }
 
     pub fn create_window(&mut self, event_loop: &winit::event_loop::ActiveEventLoop) {
+        // capture before the window exists, otherwise we would read ourselves
+        self.focus_restore = focus::capture()
+            .filter(|previous| previous.class != focus::OUR_CLASS)
+            .map(|previous| FocusRestore {
+                previous,
+                created_at: Instant::now(),
+                gui_focused_at: None,
+            });
+
         let gui = WindowContext::new(event_loop, false, self.state.config.accent_color);
 
         self.state.config.font.set(gui.egui());
@@ -129,6 +148,27 @@ impl App {
         self.gui = Some(gui);
 
         self.create_overlay(event_loop);
+    }
+
+    /// Give the keyboard back exactly once, 300 ms after our window mapped.
+    fn return_focus_once(&mut self) {
+        let Some(pending) = self.focus_restore.as_ref() else {
+            return;
+        };
+        if pending.created_at.elapsed() < focus::STEAL_WINDOW {
+            return;
+        }
+        // take() before any return: this must never run twice
+        let pending = self.focus_restore.take().unwrap();
+
+        if !focus::stolen_focus(pending.gui_focused_at, pending.created_at) {
+            utils::info!("focus was not stolen, leaving it alone");
+            return;
+        }
+        let current = focus::capture();
+        if focus::should_restore(Some(&pending.previous), current.as_ref()) {
+            focus::restore(&pending.previous);
+        }
     }
 
     /// create the overlay window if enabled in the ui
@@ -233,6 +273,7 @@ impl ApplicationHandler for App {
             }
 
             self.receive_events();
+            self.return_focus_once();
             self.render_overlay();
 
             event_loop.set_control_flow(winit::event_loop::ControlFlow::WaitUntil(
@@ -294,6 +335,14 @@ impl ApplicationHandler for App {
                 self.sync_overlay(event_loop);
             }
             _ if is_gui => {
+                // recorded here, not in its own arm, so egui still sees the event
+                if matches!(event, WindowEvent::Focused(true))
+                    && let Some(pending) = self.focus_restore.as_mut()
+                    && pending.gui_focused_at.is_none()
+                {
+                    pending.gui_focused_at = Some(Instant::now());
+                }
+
                 let Some(gui) = self.gui.as_mut() else { return };
                 if let WindowEvent::KeyboardInput {
                     event,

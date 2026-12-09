@@ -2,7 +2,8 @@
 set -euo pipefail
 
 # hittawall setup: grants the capability needed to read CS2 memory (ptrace) and,
-# on Hyprland, stops the compositor from blurring the full-screen overlay.
+# on Hyprland, stops the compositor from blurring the full-screen overlay and
+# from taking the keyboard away when the config window maps.
 #
 # Re-run the setcap step after every `cargo build --release`: capabilities live
 # on the file and a rebuild replaces it.
@@ -29,6 +30,9 @@ if [ "${XDG_CURRENT_DESKTOP:-}" = "Hyprland" ]; then
   RULE='-- hittawall_overlay no_blur windowrule
 o.window({ title = "^(hittawall_overlay)$" }, { no_blur = true, no_shadow = true, no_anim = true })'
 
+  GUI_RULE='-- hittawall config window: no_initial_focus, floating, 750x450
+o.window({ title = "^(hittawall)$" }, { no_initial_focus = true, float = true, center = true, size = "750 450" })'
+
   LUA_FILE="$HOME/.config/hypr/hyprland.lua"
 
   if grep -Fq 'title = "^(hittawall_overlay)$"' "$LUA_FILE"; then
@@ -36,5 +40,12 @@ o.window({ title = "^(hittawall_overlay)$" }, { no_blur = true, no_shadow = true
   else
     echo "$RULE" >> "$LUA_FILE"
     echo "added no_blur windowrule to $LUA_FILE (run 'hyprctl reload' to apply)"
+  fi
+
+  if grep -Fq 'title = "^(hittawall)$"' "$LUA_FILE"; then
+    echo "hittawall config windowrule already present, skipping"
+  else
+    echo "$GUI_RULE" >> "$LUA_FILE"
+    echo "added config windowrule to $LUA_FILE (run 'hyprctl reload' to apply)"
   fi
 fi
