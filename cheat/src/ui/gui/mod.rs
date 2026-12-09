@@ -144,13 +144,16 @@ impl AppState {
             .resizable(false)
             .show(ui, |ui| {
                 ui.add_space(8.0);
+                // one width for all three, so the hover and selected rectangles
+                // line up instead of following the length of each label
+                let tab_width = ui.available_width();
                 for tab in Tab::all() {
                     let label = format!("{}  {}", tab.index(), tab.label());
                     let selected = self.gui_state.current_tab == tab;
-                    if ui
-                        .add(egui::Button::selectable(selected, label).truncate())
-                        .clicked()
-                    {
+                    let button = egui::Button::selectable(selected, label)
+                        .truncate()
+                        .min_size(egui::vec2(tab_width, 0.0));
+                    if ui.add(button).clicked() {
                         self.switch_tab(ui.ctx(), tab);
                     }
                 }
