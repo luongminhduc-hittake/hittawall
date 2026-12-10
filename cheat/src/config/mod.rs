@@ -206,9 +206,70 @@ pub fn check_available(existing: &[PathBuf], name: &str) -> Result<(), NameError
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use std::{collections::BTreeSet, path::PathBuf};
 
-    use super::{DEFAULT_CONFIG_NAME, NameError, check_available, configs_in, normalize_name};
+    use super::{
+        Config, DEFAULT_CONFIG_NAME, NameError, check_available, configs_in, normalize_name,
+    };
+
+    /// A whole profile, committed on purpose: every field name `Config` writes to
+    /// disk appears here at least once.
+    ///
+    /// `Config` is `#[serde(default)]`, so renaming or removing a field does not
+    /// make an existing profile fail to parse -- the old value is dropped
+    /// silently and that part of the user's profile resets to defaults, with no
+    /// error, no backup and no log line. The two tests below turn that silent
+    /// reset into a red test. Do not delete the fixture or regenerate it to get
+    /// green: change it in the same commit as an intentional schema change, and
+    /// accept (or migrate) the reset that old profiles get.
+    const FROZEN_PROFILE: &str = include_str!("fixtures/default_config.toml");
+
+    #[test]
+    fn the_frozen_profile_survives_a_serialize_round_trip_unchanged() {
+        let config: Config = toml::from_str(FROZEN_PROFILE).expect("the frozen profile must parse");
+
+        assert_eq!(
+            toml::to_string(&config).expect("a config must serialize"),
+            FROZEN_PROFILE,
+            "the frozen profile no longer round-trips: a field was renamed, removed or reordered"
+        );
+    }
+
+    #[test]
+    fn the_frozen_profile_has_exactly_the_fields_a_default_config_writes() {
+        let frozen: toml::Value =
+            toml::from_str(FROZEN_PROFILE).expect("the frozen profile must parse");
+        let default = toml::to_string(&Config::default()).expect("a config must serialize");
+        let default: toml::Value =
+            toml::from_str(&default).expect("a serialized config must parse back");
+
+        let frozen = field_paths(&frozen, "");
+        let default = field_paths(&default, "");
+        assert_eq!(
+            frozen, default,
+            "the frozen profile and `Config` disagree: a field was added, renamed or removed \
+             without updating `fixtures/default_config.toml`"
+        );
+    }
+
+    /// Every leaf of `value` as a dotted path, e.g. `player.snapline_radius_gap`,
+    /// so a rename inside a nested table is caught as well as a top level one.
+    fn field_paths(value: &toml::Value, prefix: &str) -> BTreeSet<String> {
+        let mut paths = BTreeSet::new();
+        let Some(table) = value.as_table() else {
+            paths.insert(prefix.to_owned());
+            return paths;
+        };
+        for (key, child) in table {
+            let path = if prefix.is_empty() {
+                key.clone()
+            } else {
+                format!("{prefix}.{key}")
+            };
+            paths.extend(field_paths(child, &path));
+        }
+        paths
+    }
 
     #[test]
     fn normalize_appends_the_toml_extension() {
