@@ -20,6 +20,7 @@ skeleton_color = [255, 255, 255, 255]
 head_circle = true
 health_bar = true
 armor_bar = true
+stats_text = true
 visibility = "All"
 max_distance = 0.0
 wall_thickness = 128.0

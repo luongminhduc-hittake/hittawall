@@ -100,6 +100,12 @@ impl AppState {
                 {
                     self.send_config_game();
                 }
+
+                // health, armor and money beside the box. Live in every mode:
+                // the behind-wall branch draws the box, so it draws this too.
+                if checkbox(ui, "Stats text", &mut self.config.player.stats_text) {
+                    self.send_config_game();
+                }
             });
 
             section(ui, "skeleton", |ui| {
@@ -246,7 +252,7 @@ impl AppState {
                     self.send_config_game();
                 }
                 if live.wall_gap {
-                    section_hint(ui, "behind-wall mode: only boxes are drawn, 0 = off");
+                    section_hint(ui, "behind-wall mode: box and stats text only, 0 = off");
                 }
             });
         });
@@ -265,7 +271,7 @@ mod tests {
     };
 
     /// Every control spec §4 puts in this tab. A dropped row must fail here.
-    const CONTROL_LABELS: [&str; 20] = [
+    const CONTROL_LABELS: [&str; 21] = [
         "Enabled",
         "Hotkey",
         "Show friendlies",
@@ -275,6 +281,7 @@ mod tests {
         "Armor bar",
         "Box (visible)",
         "Box (invisible)",
+        "Stats text",
         "Skeleton",
         "Head circle",
         "Skeleton colour",
@@ -592,12 +599,19 @@ mod tests {
             texts.iter().any(|text| text.contains("0 = off")),
             "wall gap must say what 0 means"
         );
+        assert!(
+            texts
+                .iter()
+                .any(|text| text.contains("box and stats text only")),
+            "behind-wall draws the box and the stats text, so the hint must say so; \
+             painted: {texts:?}"
+        );
 
         // every card writes its own note at its foot, so this looks for the mode
         // hint itself, which explains the whole tab
         let all = esp_texts(VisibilityMode::All);
         assert!(
-            !all.iter().any(|text| text.contains("only boxes are drawn")),
+            !all.iter().any(|text| text.contains("stats text only")),
             "the behind-wall mode hint must not show in other modes"
         );
     }

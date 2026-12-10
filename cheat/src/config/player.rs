@@ -67,6 +67,8 @@ pub struct PlayerConfig {
     pub head_circle: bool,
     pub health_bar: bool,
     pub armor_bar: bool,
+    /// health, armor and money beside the box
+    pub stats_text: bool,
     pub visibility: VisibilityMode,
     pub max_distance: f32,
     /// max thickness in world units of **one** wall layer; `0` disables the thickness check
@@ -158,6 +160,7 @@ impl Default for PlayerConfig {
             head_circle: true,
             health_bar: true,
             armor_bar: true,
+            stats_text: true,
             visibility: VisibilityMode::All,
             max_distance: 0.0,
             wall_thickness: 128.0,

@@ -5,9 +5,14 @@ use crate::{
     config::player::{
         BoxMode, DrawMode, SnaplineAnchor, SnaplineMode, SnaplineTarget, VisibilityMode,
     },
-    math::{world_to_screen, world_to_screen_normalized},
+    math::{clip_depth, esp_scale, fov_scale, world_to_screen, world_to_screen_normalized},
     ui::app::AppState,
 };
+
+/// How small a box, a bar or a label may get: the floor of the size curve.
+const ESP_SCALE_FLOOR: f32 = 0.4;
+/// The skeleton's own floor: a bone line thinner than this disappears.
+const SKELETON_SCALE_FLOOR: f32 = 0.25;
 
 impl AppState {
     pub fn draw_player(&self, painter: &Painter, player: &PlayerData, data: &Data) {
@@ -48,14 +53,15 @@ impl AppState {
             Some(alpha) => alpha.clamp(0.0, 1.0),
             None => 1.0,
         };
-        let distance = data
-            .local_player
-            .position
-            .distance(player.position)
-            .max(1.0);
 
-        let esp_scale = (500.0 / distance).clamp(0.4, 1.0);
-        let line_width = self.config.hud.line_width * esp_scale;
+        // osiris sizes the esp from the clip depth, not from the straight line
+        // distance: see `math::esp_scale`
+        let scale = esp_scale(
+            clip_depth(&player.position, data),
+            fov_scale(data),
+            ESP_SCALE_FLOOR,
+        );
+        let line_width = self.config.hud.line_width * scale;
 
         let health_color = self.health_color(
             player.health,
@@ -121,6 +127,8 @@ impl AppState {
                 draw_bar(offset, player.armor as f32 / 100.0, Color32::BLUE);
             }
         }
+
+        self.player_text(painter, player, data, &corners, scale, alpha);
     }
 
     fn player_tracers(
@@ -205,12 +213,12 @@ impl AppState {
     }
 
     fn skeleton(&self, painter: &Painter, player: &PlayerData, data: &Data, alpha: Option<f32>) {
-        let distance = data
-            .local_player
-            .position
-            .distance(player.position)
-            .max(1.0);
-        let esp_scale = (500.0 / distance).clamp(0.25, 1.0);
+        // the skeleton keeps its own, lower floor: thin bones need the extra room
+        let scale = esp_scale(
+            clip_depth(&player.position, data),
+            fov_scale(data),
+            SKELETON_SCALE_FLOOR,
+        );
 
         let mut color = match &self.config.player.draw_skeleton {
             DrawMode::None => return,
@@ -224,7 +232,7 @@ impl AppState {
         if let Some(alpha) = alpha {
             color = Self::alpha(color, alpha);
         }
-        let stroke = Stroke::new(self.config.hud.line_width * esp_scale, color);
+        let stroke = Stroke::new(self.config.hud.line_width * scale, color);
 
         let visible_only = self.config.player.visibility == VisibilityMode::VisibleOnly;
         for (a, b) in &Bones::CONNECTIONS {
