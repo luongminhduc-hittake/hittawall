@@ -1,51 +1,46 @@
 # hittawall
 
-ESP overlay for Counter-Strike 2 on Linux, as a single binary with a settings
-window and a transparent overlay. Fork of
+ESP overlay for Counter-Strike 2 on Linux, as a single binary: a settings window
+and a transparent overlay. Fork of
 [avitran0/deadlocked](https://github.com/avitran0/deadlocked), modified from
 upstream commit `89dd3af` (2026-12-02) since 2026-12-08.
 
-- [What it does](#what-it-does)
-- [Requirements](#requirements)
-- [Build](#build)
-- [Run](#run)
-- [Settings window](#settings-window)
-- [Config](#config)
-- [Troubleshooting](#troubleshooting)
-- [Differences from upstream](#differences-from-upstream)
-- [License](#license)
-
 ## What it does
 
-The overlay draws a box around each player you are allowed to see by the
-filters below, plus optional skeleton, snaplines and health readouts. A hotkey,
-`X` by default, turns the whole overlay on and off.
+- `Box`: `Gap` corners or `Full` outline, colored by health or by a pair of colors, one for visible and one for not visible
+- `Skeleton`: colored by health or by one fixed color
+- `Snaplines`: colored by health, distance or one fixed color, anchored at screen center or bottom, ending on the body or on the head
+- `Health bar`, `Armor bar`, `Head circle`: on by default
+- `Visibility`: `All`, `VisibleOnly`, `InvisibleOnly`, `BehindWall`
+- `Max distance`: game units, `0` is no limit
+- `Show friendlies`: off by default
+- Hotkey `X`: overlay on and off
 
-- Box in gap mode or full outline, colored by health or by a fixed pair of
-  colors, one for visible and one for not visible
-- Skeleton colored by health or by a fixed color
-- Snaplines colored by health, distance or a fixed color, anchored at screen
-  center or screen bottom, ending on the player position or on the head
-- Health bar, armor bar and head circle
-- Visibility filter: all, visible only, invisible only, behind wall only.
-  Needs the map collision mesh, which is cached under `bvh/` after the first
-  load of a map
-- Behind wall draws a player when exactly one wall layer stands between you and
-  them, at any distance. `wall_thickness` is the widest slab counted as one
-  layer, in game units, default `128`; `0` drops the layer check. Two walls
-  pressed together read as one, a wall thicker than the limit reads as two, and
-  the range filter does not apply in this mode
-- Range filter in game units, `0` means no limit
-- Show friendlies
+<details>
+<summary>Behind wall, and what counts as one wall layer</summary>
+
+`BehindWall` draws a player when every bone it checks sits behind exactly one
+wall layer, at any distance. The range filter is not read in this mode. Only the
+box is drawn: the bars, the skeleton, the head circle and the snaplines are
+locked, and the settings window says why.
+
+`wall_thickness` (`Wall gap (u)` in the settings window) is the widest slab
+still counted as one layer, in game units, default `128`. A wall thicker than
+that reads as two layers, two walls pressed together read as one, `0` counts any
+obstruction as one layer.
+
+The mode reads the map collision mesh, cached under `bvh/` from the first load
+of a map, and draws nothing without it. `VisibleOnly` and `InvisibleOnly` fall
+back to the game's spotted flag instead.
+
+</details>
 
 ## Requirements
 
 - Linux with X11. On Wayland the overlay runs through XWayland.
-- CS2 running as the same user as `hittawall`. Not root, neither of them. Wine
-  or Proton is fine.
-- A compositor with transparency, always on top and click through. KDE needs
-  its compositor enabled. Hyprland needs the two window rules below.
-- No Gamescope, it reports the wrong resolution.
+- CS2 as the same user as `hittawall`, neither of them root. Wine or Proton is fine.
+- A compositor with transparency, always on top and click through. KDE needs its compositor enabled, Hyprland needs the rules below.
+- No Gamescope: it reports a different resolution than the game window.
 - `CAP_SYS_PTRACE` on the binary, see below.
 - Rust stable, edition 2024, to build from source.
 
@@ -66,21 +61,24 @@ sudo setcap cap_sys_ptrace+ep target/release/hittawall
 ./target/release/hittawall
 ```
 
-The capability is stored on the file, so every rebuild drops it and `setcap`
-has to run again. Without it the settings window still opens and reports
-`process-memory`, but nothing is read from the game. If the attach fails even
-with the capability in place, check `/proc/sys/kernel/yama/ptrace_scope`; `3`
-blocks it.
+The capability is stored on the file: every rebuild drops it, so `setcap` has
+to run again. Without it the settings window still opens and reports
+`process-memory`, but nothing is read from the game. If the attach fails anyway,
+check `/proc/sys/kernel/yama/ptrace_scope`: `3` blocks it.
 
-`./setup.sh` does the `setcap` and appends the two Hyprland rules if they are
-missing. It does not start the program and does not reload the compositor, so
-run `hyprctl reload` once after it.
+`./setup.sh` does the `setcap` and appends the two Hyprland rules when they are
+missing. It does not start the program or reload the compositor, so run
+`hyprctl reload` once after it.
 
 > [!WARNING]
-> This reads the game's memory and draws over it, which is against the rules of
-> every CS2 server that has rules. Use it at your own risk.
+> This reads the game's memory and draws over it, and none of that is hidden
+> from a process on the same machine: `getcap` prints `cap_sys_ptrace` on the
+> binary, it opens `/proc/<pid>/mem` of `cs2`, and the overlay is an X11 window
+> titled `hittawall_overlay`. What it draws is what the server does not send
+> your client: health, armor, players behind walls. VAC Live and third party
+> matchmaking act on a client that uses it.
 
-### Hyprland
+## Hyprland
 
 Hyprland blurs the transparent overlay, which blurs the game behind it, and by
 default it gives keyboard focus to a new settings window, which drops the game
@@ -91,30 +89,19 @@ o.window({ title = "^(hittawall_overlay)$" }, { no_blur = true, no_shadow = true
 o.window({ title = "^(hittawall)$" }, { no_initial_focus = true, float = true, center = true, size = "750 450" })
 ```
 
-Legacy `.conf` syntax for the first rule:
-
-```conf
-windowrule = no_blur 1, match:title ^(hittawall_overlay)$
-```
-
-Other window managers: [docs/compatibility.md](docs/compatibility.md).
+Legacy `.conf` syntax, and what other window managers need:
+[docs/compatibility.md](docs/compatibility.md).
 
 ## Settings window
 
-Three tabs, switched by clicking or by the number keys. `Escape` closes the top
-popup and never quits the program. A control that the current visibility mode
-never reads, such as the range filter in behind wall mode, is shown locked with
-the reason.
-
-- `1 ESP` is the overlay itself: on and off, the hotkey, box, skeleton,
-  snaplines, visibility and range filters
-- `2 Appearance` is line width, font, accent color and three color presets
-  that assign the four ESP colors at once
-- `3 Profiles` is the config file manager: create, duplicate, rename, reload,
-  reset and delete a profile, plus the overlay switch and the frame rate cap
-
-The colors are edited with a picker. Changes are written to disk at most every
-250ms and again on exit, so the last edit survives a close.
+Three tabs, switched by clicking or by `1`, `2`, `3`. `ESP` holds the overlay
+switch, the hotkey, box, skeleton and snaplines. `Appearance` holds line width,
+font, accent color and three presets that assign the four ESP colors at once.
+`Profiles` creates, duplicates, renames, reloads, resets and deletes a profile,
+and holds the `FPS cap`. `Escape` closes the top popup and never quits the
+program, and a control the current visibility mode never reads is shown locked
+with the reason. Colors use a picker; changes reach the disk at most every 250ms
+and again on exit.
 
 ## Config
 
@@ -123,7 +110,7 @@ $XDG_CONFIG_HOME/hittawall/     (fallback: ~/.config/hittawall/)
 ├── hittawall.toml              application settings
 ├── hittawall.log               log
 ├── configs/                    named profiles, one TOML each
-└── bvh/                        cached map data for the visibility filter
+└── bvh/                        cached map mesh for the visibility filter
 ```
 
 ## Troubleshooting
@@ -131,25 +118,24 @@ $XDG_CONFIG_HOME/hittawall/     (fallback: ~/.config/hittawall/)
 <details>
 <summary>The overlay is black or the game is dimmed behind it</summary>
 
-The compositor is blurring the transparent window. On Hyprland add the
-`no_blur` rule above. On KDE enable the compositor and the blur exclusion for
-the window title `hittawall_overlay`.
+The compositor is blurring the transparent window. On Hyprland add the `no_blur`
+rule above; on KDE enable the compositor and the blur exclusion for the window
+title `hittawall_overlay`.
 </details>
 
 <details>
 <summary>The settings window steals the mouse and Escape does nothing</summary>
 
-The settings window took keyboard focus from the game, so the game left
-relative mouse mode. Click the game once to give focus back, and add the
-`no_initial_focus` rule above so it does not happen again. The program also
-gives focus back on its own when it can identify the window that had it.
+The settings window took keyboard focus, so the game left relative mouse mode.
+Click the game once, and add the `no_initial_focus` rule above. On Hyprland the
+program also gives focus back on its own when it can tell which window had it.
 </details>
 
 <details>
 <summary>Every frame is a red box and nothing else draws</summary>
 
-That is behind wall mode with `wall_thickness` too low for the walls on that
-map, so every wall counts as two layers. Raise the value. The default is `128`.
+That is behind wall mode with `wall_thickness` too low for the walls on that map,
+so every wall counts as two layers. Raise it. The default is `128`.
 </details>
 
 <details>
@@ -157,6 +143,13 @@ map, so every wall counts as two layers. Raise the value. The default is `128`.
 
 `setcap` again. The capability lives on the file and a new binary does not have
 it.
+</details>
+
+<details>
+<summary>It reports an offset it cannot find</summary>
+
+The game was updated and the offsets in this build no longer match. Run a build
+for that CS2 version; `hittawall.log` lists the offsets that failed.
 </details>
 
 <details>
@@ -168,13 +161,11 @@ break the positioning. Run the game directly.
 
 ## Differences from upstream
 
-- Aimbot, triggerbot, RCS and mouse injection are gone. This fork only draws.
-- Chams, sound ESP, entity markers, hitmarker and overlay text are gone.
+- Aimbot, triggerbot, RCS, mouse injection, chams, sound ESP, entity markers,
+  hitmarker and overlay text are gone. This fork only draws.
 - The update checker, the web radar and the relay server are gone.
-- Added: visibility filter with a cached collision mesh, behind wall mode with a
-  layer count, range filter, friendly switch.
-- The settings window was rewritten, the binary is `hittawall` and the config
-  directory is `~/.config/hittawall`.
+- Added: visibility filter with a cached collision mesh, behind wall mode with a layer count, max distance, friendly switch.
+- The settings window was rewritten, the binary is `hittawall` and the config directory is `~/.config/hittawall`.
 
 ## License
 
@@ -182,13 +173,6 @@ GPL-3.0-only. See [license](license).
 
 `hittawall` is a modified version of
 [avitran0/deadlocked](https://github.com/avitran0/deadlocked) by avitrano, also
-GPL-3.0. Upstream authorship stays visible in the [license](license) file, in
-the credit line above and in the git history; the author line in the settings
-window names this fork's maintainer. As a modified version it is not the
-original project, so report bugs here and not to the upstream author.
-
-## Disclaimer
-
-Using this in CS2 breaks the game's rules and can get your account banned, on
-official servers and on third party matchmaking platforms. You run it at your
-own risk, and you are the only one accountable for what happens to your account.
+GPL-3.0, modified from commit `89dd3af` (2026-12-02) since 2026-12-08. Upstream
+authorship stays visible in the [license](license) and in git history. Report
+bugs here, not to the upstream author.
