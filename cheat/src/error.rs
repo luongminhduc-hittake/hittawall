@@ -51,14 +51,18 @@ struct Sink {
 static SINK: LazyLock<Mutex<Sink>> = LazyLock::new(Mutex::default);
 
 // the shared sink lets worker threads report errors without depending on the ui channel
-pub fn report(error: AppError) {
+/// `true` when the popup was queued. A persistent failure reports again on every
+/// retry and gets `false`, which is how a caller can log once per failure instead
+/// of once per retry.
+pub fn report(error: AppError) -> bool {
     let mut sink = SINK.lock();
     // keep persistent failures from adding the same popup on every retry
     if !sink.active.insert(error.id.clone()) {
-        return;
+        return false;
     }
     utils::error!("{}: {}", error.title, error.message);
     sink.events.push(ErrorEvent::Show(error));
+    true
 }
 
 pub fn resolve(id: &str) {

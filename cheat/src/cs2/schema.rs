@@ -76,20 +76,41 @@ impl ModuleScope {
         Self { name, classes }
     }
 
+    /// Quiet on purpose: the caller names the miss with its own offset path, and
+    /// the log is written once per break, not once per field per retry.
     pub fn get(&self, class: &str, field: &str) -> Option<usize> {
-        let Some(c) = self.classes.get(class) else {
-            utils::warn!("could not find class {class}");
-            return None;
-        };
-        let f = c.get(field);
-        if f.is_none() {
-            utils::warn!("could not find field {field} in class {class}");
-        }
-        f
+        self.classes.get(class)?.get(field)
     }
 
     pub fn get_class(&self, class: &str) -> Option<&Class> {
         self.classes.get(class)
+    }
+}
+
+#[cfg(test)]
+impl ModuleScope {
+    /// A scope built from a table instead of game memory: lets the offset resolve
+    /// run over a schema where a field has been renamed away, without a live CS2.
+    pub fn for_test(classes: &[(&str, &[(&str, usize)])]) -> Self {
+        Self {
+            name: "test".to_owned(),
+            classes: classes
+                .iter()
+                .map(|(name, fields)| {
+                    (
+                        (*name).to_owned(),
+                        Class {
+                            name: (*name).to_owned(),
+                            fields: fields
+                                .iter()
+                                .map(|(field, offset)| ((*field).to_owned(), *offset))
+                                .collect(),
+                            size: 0x100,
+                        },
+                    )
+                })
+                .collect(),
+        }
     }
 }
 

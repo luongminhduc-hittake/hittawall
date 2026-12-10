@@ -64,15 +64,23 @@ impl Harness {
     pub fn frame(
         &mut self,
         events: Vec<egui::Event>,
+        draw: impl FnMut(&mut AppState, &mut egui::Ui),
+    ) -> egui::FullOutput {
+        // tall on purpose: nothing may be culled just because the test is short
+        self.frame_in(egui::vec2(750.0, 2000.0), events, draw)
+    }
+
+    /// The same, at a window size a test picks: a popup that must fit the real
+    /// 750x450 window can only be measured against that window.
+    pub fn frame_in(
+        &mut self,
+        screen: egui::Vec2,
+        events: Vec<egui::Event>,
         mut draw: impl FnMut(&mut AppState, &mut egui::Ui),
     ) -> egui::FullOutput {
         let Self { state, ctx, .. } = self;
         let input = egui::RawInput {
-            // tall on purpose: nothing may be culled just because the test is short
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(750.0, 2000.0),
-            )),
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)),
             events,
             ..Default::default()
         };

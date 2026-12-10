@@ -23,7 +23,7 @@ pub mod entity;
 mod features;
 mod input;
 pub mod key_codes;
-mod offsets;
+pub(crate) mod offsets;
 mod schema;
 
 pub struct CS2 {

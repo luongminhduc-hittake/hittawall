@@ -31,6 +31,10 @@ pub enum Tab {
 /// that measure the tab use it to tell the panel's text from the sidebar's.
 pub(crate) const SIDEBAR_WIDTH: f32 = 170.0;
 
+/// How tall the details box of a popup may get. A grouped offset report is a list
+/// of one line per missing offset, and the window is 450 tall.
+pub(crate) const DETAILS_MAX_HEIGHT: f32 = 160.0;
+
 impl Tab {
     pub fn all() -> [Tab; 3] {
         [Tab::Esp, Tab::Appearance, Tab::Config]
@@ -300,7 +304,14 @@ impl AppState {
                     egui::CollapsingHeader::new("Details")
                         .id_salt(("error_details", &error.id))
                         .show(ui, |ui| {
-                            ui.monospace(details);
+                            // a grouped offset report is a long list: cap the box so
+                            // the popup stays inside the 750x450 window instead of
+                            // growing past the screen
+                            egui::ScrollArea::vertical()
+                                .max_height(DETAILS_MAX_HEIGHT)
+                                .show(ui, |ui| {
+                                    ui.monospace(details);
+                                });
                         });
                 }
                 if !error.fixes.is_empty() {
@@ -726,6 +737,88 @@ mod tests {
         harness.frame(vec![], |state, ui| state.gui(ui));
         let output = harness.frame(vec![], |state, ui| state.gui(ui));
         painted_must_be_ascii(&output);
+    }
+
+    /// The grouped offset report lists every missing offset in one popup, so it is
+    /// the longest message the ui ever draws: it must still fit the 750x450 window.
+    #[test]
+    fn the_grouped_offset_popup_fits_the_window() {
+        // a batch no sane patch produces, on purpose: the details are one line per
+        // missing offset and must be bounded, not left to grow with the list
+        const MISSING: usize = 40;
+        let mut harness = Harness::new("offsets-popup");
+        let listed = crate::cs2::offsets::LISTED_IN_MESSAGE;
+        let mut missing = crate::cs2::offsets::MissingOffsets::default();
+        for index in 0..MISSING {
+            missing.record(
+                format!("client.pawn.field_{index}"),
+                "schema(\"C_CSPlayerPawn\", \"m_Gone\")",
+            );
+        }
+        harness
+            .state
+            .popups
+            .errors
+            .push(missing.to_error().expect("one report"));
+
+        let window = egui::vec2(750.0, 450.0);
+        // an egui Window measures itself on its first pass and paints on the next
+        harness.frame_in(window, vec![], |state, ui| state.gui(ui));
+        let measured = harness.frame_in(window, vec![], |state, ui| state.gui(ui));
+
+        // open the details: the full list is what would push the popup off screen
+        let header = crate::ui::test_support::painted_text_rect(&measured, "Details")
+            .expect("the details header must be painted")
+            .center();
+        for pressed in [true, false] {
+            harness.frame_in(
+                window,
+                vec![egui::Event::PointerButton {
+                    pos: header,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::default(),
+                }],
+                |state, ui| state.gui(ui),
+            );
+        }
+        // one more pass: the window grows with the details it just opened
+        let output = harness.frame_in(window, vec![], |state, ui| state.gui(ui));
+
+        let popup = harness
+            .ctx
+            .memory(|memory| memory.area_rect(egui::Id::unique("error_popup")))
+            .expect("the popup must be laid out");
+        assert!(
+            popup.width() <= window.x,
+            "the popup is {:.0} wide, past the 750pt window",
+            popup.width()
+        );
+        assert!(
+            popup.height() <= window.y,
+            "the popup is {:.0} tall, past the 450pt window",
+            popup.height()
+        );
+
+        let texts = crate::ui::test_support::painted_texts(&output);
+        assert!(
+            texts.iter().any(|text| text.contains("pawn.field_0")),
+            "the popup must name the missing offsets it draws: {texts:?}"
+        );
+        assert!(
+            texts
+                .iter()
+                .any(|text| text.contains(&format!("and {} more", MISSING - listed))),
+            "the popup must say how much of the list it cuts: {texts:?}"
+        );
+        let message = texts
+            .iter()
+            .find(|text| text.starts_with("hittawall could not find"))
+            .expect("the message must be painted");
+        assert!(
+            !message.contains("field_39"),
+            "the tail of the list belongs in the details, not in the message: {message:?}"
+        );
     }
 
     /// The list of suggestions needs a marker the font can actually draw.
