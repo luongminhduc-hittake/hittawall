@@ -120,13 +120,9 @@ impl AppState {
                     self.send_config_game();
                 }
 
-                if row_or_locked(
-                    ui,
-                    live.head_circle,
-                    "Head circle",
-                    BEHIND_WALL_ONLY,
-                    |ui| ui.checkbox(&mut self.config.player.head_circle, ""),
-                )
+                if row_or_locked(ui, live.head_circle, "Head circle", SOME_SKELETON, |ui| {
+                    ui.checkbox(&mut self.config.player.head_circle, "")
+                })
                 .changed()
                 {
                     self.send_config_game();
@@ -252,7 +248,10 @@ impl AppState {
                     self.send_config_game();
                 }
                 if live.wall_gap {
-                    section_hint(ui, "behind-wall mode: box and stats text only, 0 = off");
+                    section_hint(
+                        ui,
+                        "behind-wall mode: box, skeleton, head circle and stats text only, 0 = off",
+                    );
                 }
             });
         });
@@ -402,10 +401,10 @@ mod tests {
         lines
     }
 
-    /// The bars of behind-wall mode are dead, and that must not cost them a line
-    /// each: every row the mode turns off shares its line with another control,
-    /// and what they have to say is written once, at the foot of the card, under
-    /// the rows it explains and inside the card.
+    /// What behind-wall mode turns off costs no extra line: the rows it leaves
+    /// dead share their line with another control, and what they have to say is
+    /// written once, at the foot of the card, under the rows it explains and
+    /// inside the card.
     #[test]
     fn a_dead_row_never_costs_a_line_of_its_own() {
         let mut harness = Harness::new("esp-behind-wall-lines");
@@ -415,14 +414,15 @@ mod tests {
         let output = harness.frame(vec![], |state, ui| state.gui(ui));
         let lines = setting_lines(&output);
 
-        // the rows a cell can hold and behind-wall mode turns off: a dropdown is
-        // as wide as its widest value and keeps its line in every mode (the
-        // helpers prove that rule on its own)
+        // the rows this mode really leaves dead, with the default config: the box
+        // bars behind a wall, and the snapline rows of `Snaplines = None`. The
+        // dropdowns (`Box`, `Skeleton`, `Snaplines`, ...) are as wide as their
+        // widest value and keep their line in every mode, so they are not here
+        // (the helpers prove that rule on its own), and the skeleton rows are
+        // live because this mode draws the skeleton.
         for dead in [
             "Health bar",
             "Armor bar",
-            "Head circle",
-            "Skeleton colour",
             "Radius gap",
             "Snapline colour",
             "Max distance",
@@ -588,6 +588,26 @@ mod tests {
         );
     }
 
+    /// The head circle is drawn by the skeleton, and only after the skeleton has
+    /// decided to draw at all: with `Skeleton = None` the row is dead in every
+    /// mode, and the card has to say which row turns it back on.
+    #[test]
+    fn the_head_circle_row_is_locked_while_the_skeleton_is_off() {
+        let off = esp_texts_with_skeleton(crate::config::player::DrawMode::None);
+        assert!(
+            off.iter().any(|text| text.contains("Head circle")
+                && text.contains("only used when Skeleton is not None")),
+            "the dead head circle must name the row that turns it back on; painted: {off:?}"
+        );
+
+        let on = esp_texts_with_skeleton(crate::config::player::DrawMode::Color);
+        assert!(
+            !on.iter()
+                .any(|text| text != "Head circle" && text.contains("Head circle")),
+            "a drawn skeleton leaves nothing dead in that card; painted: {on:?}"
+        );
+    }
+
     #[test]
     fn behind_wall_shows_its_own_controls_and_hint() {
         let texts = esp_texts(VisibilityMode::BehindWall);
@@ -602,9 +622,9 @@ mod tests {
         assert!(
             texts
                 .iter()
-                .any(|text| text.contains("box and stats text only")),
-            "behind-wall draws the box and the stats text, so the hint must say so; \
-             painted: {texts:?}"
+                .any(|text| text.contains("box, skeleton, head circle and stats text only")),
+            "behind-wall draws the box, the skeleton, the head circle and the stats text, \
+             so the hint must say so; painted: {texts:?}"
         );
 
         // every card writes its own note at its foot, so this looks for the mode
@@ -613,6 +633,14 @@ mod tests {
         assert!(
             !all.iter().any(|text| text.contains("stats text only")),
             "the behind-wall mode hint must not show in other modes"
+        );
+
+        assert!(
+            !texts
+                .iter()
+                .any(|text| text.contains("Skeleton, Head circle: not used")),
+            "the skeleton card draws both of those rows in this mode, so its note \
+             must not call them dead; painted: {texts:?}"
         );
     }
 }

@@ -20,9 +20,9 @@ upstream commit `89dd3af` (2026-12-02) since 2026-12-08.
 <summary>Behind wall, and what counts as one wall layer</summary>
 
 `BehindWall` draws a player when every bone it checks sits behind exactly one
-wall layer, at any distance. The range filter is not read in this mode. Only the
-box is drawn: the bars, the skeleton, the head circle and the snaplines are
-locked, and the settings window says why.
+wall layer, at any distance. The range filter is not read in this mode. The mode
+draws the box, the stats text beside it, the skeleton and the head circle: the
+bars and the snaplines are locked, and the settings window says why.
 
 `wall_thickness` (`Wall gap (u)` in the settings window) is the widest slab
 still counted as one layer, in game units, default `128`. A wall thicker than

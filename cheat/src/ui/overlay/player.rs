@@ -30,6 +30,7 @@ impl AppState {
 
         if self.config.player.visibility == VisibilityMode::BehindWall {
             self.player_box(painter, player, data, Some(1.0), false);
+            self.skeleton(painter, player, data, Some(1.0));
             return;
         }
 
@@ -304,5 +305,226 @@ impl AppState {
 
         let radius = (spine.y - neck.y).abs() / 2.4;
         painter.circle_stroke(head, radius, stroke);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use egui::epaint::Shape;
+    use glam::{Mat4, Vec2, Vec3};
+    use shared::{Bones, Data, PlayerData};
+
+    use crate::{
+        config::player::{DrawMode, SnaplineMode, VisibilityMode},
+        ui::test_support::Harness,
+    };
+
+    /// Every bone the skeleton connects: a player carrying all of them draws one
+    /// line per connection and nothing is skipped for a missing bone.
+    const ALL_BONES: [Bones; 19] = [
+        Bones::Hip,
+        Bones::Spine1,
+        Bones::Spine2,
+        Bones::Spine3,
+        Bones::Spine4,
+        Bones::Neck,
+        Bones::Head,
+        Bones::LeftShoulder,
+        Bones::LeftElbow,
+        Bones::LeftHand,
+        Bones::RightShoulder,
+        Bones::RightElbow,
+        Bones::RightHand,
+        Bones::LeftHip,
+        Bones::LeftKnee,
+        Bones::LeftFoot,
+        Bones::RightHip,
+        Bones::RightKnee,
+        Bones::RightFoot,
+    ];
+
+    /// An enemy behind one wall layer, standing in the middle of the window.
+    fn player() -> PlayerData {
+        let mut bones = HashMap::new();
+        for (index, bone) in ALL_BONES.into_iter().enumerate() {
+            let x = -0.9 + 0.1 * (index % 8) as f32;
+            let y = 0.9 - 0.2 * (index / 8) as f32;
+            bones.insert(bone, Vec3::new(x, y, 0.0));
+        }
+        PlayerData {
+            health: 100,
+            max_health: 100,
+            bones,
+            wall_layers: 1,
+            // the box needs a body to project onto the window
+            collision_mins: Vec3::new(-0.3, -0.3, 0.0),
+            collision_maxs: Vec3::new(0.3, 0.3, 1.8),
+            collision_transform: Mat4::IDENTITY,
+            ..Default::default()
+        }
+    }
+
+    // identity view matrix: one world metre is fifty screen pixels
+    fn data() -> Data {
+        Data {
+            window_size: Vec2::new(100.0, 100.0),
+            view_matrix: Mat4::IDENTITY,
+            ..Default::default()
+        }
+    }
+
+    /// Render one player into an otherwise empty frame and count the painted
+    /// paths of a given length: the skeleton and the snaplines draw two points,
+    /// the four marks of the gap box three.
+    fn painted(output: &egui::FullOutput, points: usize) -> usize {
+        fn walk(shape: &Shape, points: usize, count: &mut usize) {
+            match shape {
+                Shape::Path(path) if path.points.len() == points => *count += 1,
+                Shape::Vec(shapes) => {
+                    for shape in shapes {
+                        walk(shape, points, count);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        let mut count = 0;
+        for clipped in &output.shapes {
+            walk(&clipped.shape, points, &mut count);
+        }
+        count
+    }
+
+    fn painted_circles(output: &egui::FullOutput) -> usize {
+        fn walk(shape: &Shape, count: &mut usize) {
+            match shape {
+                Shape::Circle(_) => *count += 1,
+                Shape::Vec(shapes) => {
+                    for shape in shapes {
+                        walk(shape, count);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        let mut count = 0;
+        for clipped in &output.shapes {
+            walk(&clipped.shape, &mut count);
+        }
+        count
+    }
+
+    fn frame_with(
+        setup: impl FnOnce(&mut crate::config::player::PlayerConfig),
+    ) -> egui::FullOutput {
+        let mut harness = Harness::new("overlay-player");
+        setup(&mut harness.state.config.player);
+        let player = player();
+        let data = data();
+        harness.frame(vec![], |state, ui| {
+            state.draw_player(&ui.painter().clone(), &player, &data)
+        })
+    }
+
+    /// The point of the change: behind a wall the skeleton is drawn too.
+    #[test]
+    fn behind_wall_draws_the_skeleton() {
+        let output = frame_with(|config| {
+            config.visibility = VisibilityMode::BehindWall;
+            config.draw_skeleton = DrawMode::Color;
+            config.head_circle = false;
+        });
+        assert_eq!(
+            painted(&output, 2),
+            Bones::CONNECTIONS.len(),
+            "every bone connection must be a line of its own in behind-wall mode"
+        );
+
+        let off = frame_with(|config| {
+            config.visibility = VisibilityMode::BehindWall;
+            config.draw_skeleton = DrawMode::None;
+            config.head_circle = false;
+        });
+        assert_eq!(
+            painted(&off, 2),
+            0,
+            "Skeleton = None still draws no skeleton in behind-wall mode"
+        );
+    }
+
+    /// The box was the one thing this mode drew, and it keeps drawing it.
+    #[test]
+    fn behind_wall_keeps_the_box() {
+        let output = frame_with(|config| {
+            config.visibility = VisibilityMode::BehindWall;
+            config.draw_skeleton = DrawMode::None;
+        });
+        assert_eq!(
+            painted(&output, 3),
+            4,
+            "the four marked corners of the gap box must still be painted"
+        );
+    }
+
+    /// The head circle is part of the skeleton, so it comes back with it.
+    #[test]
+    fn behind_wall_draws_the_head_circle() {
+        let output = frame_with(|config| {
+            config.visibility = VisibilityMode::BehindWall;
+            config.draw_skeleton = DrawMode::Color;
+            config.head_circle = true;
+        });
+        assert_eq!(painted_circles(&output), 1, "one head circle per player");
+
+        let off = frame_with(|config| {
+            config.visibility = VisibilityMode::BehindWall;
+            config.draw_skeleton = DrawMode::Color;
+            config.head_circle = false;
+        });
+        assert_eq!(
+            painted_circles(&off),
+            0,
+            "head circle off must stay off in this mode"
+        );
+
+        // `fn skeleton` returns at `DrawMode::None` before the head circle, so a
+        // ticked head circle cannot outlive the skeleton it is drawn by
+        let no_skeleton = frame_with(|config| {
+            config.visibility = VisibilityMode::BehindWall;
+            config.draw_skeleton = DrawMode::None;
+            config.head_circle = true;
+        });
+        assert_eq!(
+            painted_circles(&no_skeleton),
+            0,
+            "Skeleton = None draws no head circle whatever the head circle flag says"
+        );
+    }
+
+    /// The snaplines stay locked: they are gated by the mode, not by the config.
+    #[test]
+    fn behind_wall_still_draws_no_snaplines() {
+        let output = frame_with(|config| {
+            config.visibility = VisibilityMode::BehindWall;
+            config.draw_skeleton = DrawMode::None;
+            config.snaplines = SnaplineMode::Color;
+        });
+        assert_eq!(
+            painted(&output, 2),
+            0,
+            "behind-wall mode must not draw the tracers"
+        );
+
+        // the same config in All mode proves the counter can see one
+        let all = frame_with(|config| {
+            config.visibility = VisibilityMode::All;
+            config.draw_skeleton = DrawMode::None;
+            config.snaplines = SnaplineMode::Color;
+        });
+        assert_eq!(painted(&all, 2), 1, "All mode draws the tracer");
     }
 }

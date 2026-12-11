@@ -128,9 +128,12 @@ impl PlayerConfig {
             box_invisible_color: self.draw_box == DrawMode::Color,
             health_bar: !behind_wall,
             armor_bar: !behind_wall,
-            skeleton: !behind_wall,
-            head_circle: !behind_wall,
-            skeleton_color: draws_skeleton && !behind_wall,
+            // behind-wall mode draws the skeleton too, but the head circle is
+            // drawn by `fn skeleton` and only after it decides to draw: with
+            // `draw_skeleton == None` both are dead, in every mode
+            skeleton: true,
+            head_circle: draws_skeleton,
+            skeleton_color: draws_skeleton,
             snaplines: !behind_wall,
             snapline_anchor: draws_snaplines && !behind_wall,
             snapline_color: self.snaplines == SnaplineMode::Color && !behind_wall,
@@ -307,7 +310,7 @@ snaplines = "PlayerColor"
     }
 
     #[test]
-    fn behind_wall_leaves_only_the_box_and_the_gap() {
+    fn behind_wall_leaves_the_box_the_skeleton_and_the_gap() {
         let available = PlayerConfig {
             visibility: VisibilityMode::BehindWall,
             ..Default::default()
@@ -319,8 +322,70 @@ snaplines = "PlayerColor"
             "wall_gap only means anything in this mode"
         );
         assert!(!available.health_bar && !available.armor_bar);
-        assert!(!available.skeleton && !available.head_circle && !available.snaplines);
+        assert!(!available.snaplines);
+        assert!(
+            available.skeleton && available.head_circle && available.skeleton_color,
+            "BehindWall draws the skeleton and the head circle, so those rows stay live"
+        );
         assert!(available.box_mode);
+    }
+
+    #[test]
+    fn behind_wall_locks_the_skeleton_colour_only_when_the_skeleton_is_off() {
+        let off = PlayerConfig {
+            visibility: VisibilityMode::BehindWall,
+            draw_skeleton: DrawMode::None,
+            ..Default::default()
+        };
+        assert!(
+            !off.availability().skeleton_color,
+            "no skeleton means no skeleton colour to pick"
+        );
+
+        let on = PlayerConfig {
+            visibility: VisibilityMode::BehindWall,
+            draw_skeleton: DrawMode::Color,
+            ..Default::default()
+        };
+        assert!(
+            on.availability().skeleton_color,
+            "a coloured skeleton is drawn in this mode, so its colour is read"
+        );
+    }
+
+    /// `fn skeleton` returns before the head circle when `Skeleton` is `None`,
+    /// so the head circle is dead in every mode, not only behind a wall.
+    #[test]
+    fn the_head_circle_is_only_offered_while_the_skeleton_is_drawn() {
+        for visibility in [
+            VisibilityMode::All,
+            VisibilityMode::VisibleOnly,
+            VisibilityMode::InvisibleOnly,
+            VisibilityMode::BehindWall,
+        ] {
+            let off = PlayerConfig {
+                visibility: visibility.clone(),
+                draw_skeleton: DrawMode::None,
+                ..Default::default()
+            };
+            assert!(
+                !off.availability().head_circle,
+                "{visibility:?}: nothing draws the head circle when the skeleton is off"
+            );
+            assert!(
+                off.availability().skeleton,
+                "{visibility:?}: the skeleton row itself stays live - it is what turns the head circle back on"
+            );
+        }
+
+        let on = PlayerConfig {
+            draw_skeleton: DrawMode::Color,
+            ..Default::default()
+        };
+        assert!(
+            on.availability().head_circle,
+            "a drawn skeleton draws the head circle, so the row is live"
+        );
     }
 
     #[test]
